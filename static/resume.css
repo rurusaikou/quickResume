@@ -1,0 +1,18 @@
+@page { size: A4; margin: 14mm 16mm; }
+:root { --font-size: 10.5pt; }
+* { box-sizing: border-box; }
+body { margin: 0; color: #24272b; font-family: 'Noto Sans CJK SC','PingFang SC','Hiragino Sans','Microsoft YaHei',sans-serif; font-size: var(--font-size); line-height: 1.55; overflow-wrap: anywhere; }
+.resume { max-width: 178mm; margin: auto; }
+h1 { font-size: 2em; margin: 0 0 .15em; color: #17212c; }
+h1 + p { color: #535c66; margin: 0 0 1em; }
+h2 { font-size: 1.25em; border-bottom: 1px solid #66717d; padding-bottom: .15em; margin: 1em 0 .45em; color: #182432; }
+h3 { font-size: 1.08em; margin: .55em 0 .15em; }
+h1,h2,h3,h4 { break-after: avoid; }
+p { margin: .25em 0; orphans: 2; widows: 2; }
+ul,ol { margin: .25em 0 .55em; padding-left: 1.4em; }
+li { margin: .15em 0; break-inside: avoid; }
+a { color: inherit; text-decoration: none; }
+table { width:100%; border-collapse:collapse; } td,th { padding:.2em; text-align:left; border-bottom:1px solid #ddd; }
+pre { white-space:pre-wrap; }
+.modern h1,.modern h2 { color:#245f72; } .modern h2 { border-color:#85aab2; }
+@media screen { body { padding:14mm 16mm; } }

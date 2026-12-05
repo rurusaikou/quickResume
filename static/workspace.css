@@ -1041,9 +1041,8 @@ body:has(#template-dialog[open]) #theme-picker .dropdown-chevron {
 .typography-panel { width: min(310px, 48%); flex: 0 0 auto; min-height: 0; display: flex; flex-direction: column; gap: 0; padding: 0; background: #fff; border-left: 1px solid var(--line); }
 .typography-head { display: flex; align-items: center; justify-content: space-between; padding: 15px 14px 12px; border-bottom: 1px solid var(--line); }
 .typography-head h2 { font-size: 16px; margin: 0 0 2px; }
-.typography-head small, .typography-note { color: var(--muted); font-size: 11px; }
+.typography-head small { color: var(--muted); font-size: 11px; }
 .typography-scroll { overflow: auto; min-height: 0; flex: 1; padding: 10px 14px; }
-.typography-note { margin: 0 0 12px; }
 .typography-panel fieldset { border: 0; border-top: 1px solid var(--line); padding: 8px 0 12px; margin: 0 0 8px; min-width: 0; }
 .typography-panel legend { font-size: 12px; font-weight: 700; color: var(--brand); padding-right: 8px; }
 .type-row { display: grid; grid-template-columns: minmax(0,1fr) minmax(0, 1.15fr); align-items: center; gap: 8px; margin: 5px 0; font-size: 12px; }
@@ -1056,4 +1055,21 @@ body:has(#template-dialog[open]) #theme-picker .dropdown-chevron {
 .typography-foot button { font-size: 12px; }
 @media(max-width:650px) { .preview-content:has(.typography-panel:not([hidden])) { flex-direction: column; } .typography-panel { width: 100%; height: min(420px, 55%); border-left: 0; border-top: 1px solid var(--line); } }
 
-.local-fonts { font-size: 11px; padding: 4px 8px; margin: 0 0 5px; }
+/* Shared font combobox, independent of the browser's native datalist popup. */
+.font-combobox { position: relative; min-width: 0; }
+.type-row .font-combobox input { padding-right: 29px; border-radius: var(--radius); text-overflow: ellipsis; }
+.font-trigger { position: absolute; right: 1px; top: 1px; bottom: 1px; width: 26px; padding: 0; border: 0; border-radius: 0 7px 7px 0; color: var(--brand); }
+.font-trigger[aria-expanded=true] .dropdown-chevron { transform: rotate(180deg); }
+.font-popup { position: fixed; z-index: 50; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: white; color: var(--text); box-shadow: 0 8px 24px #1e3a5f20; overflow: hidden; font-size: 12px; }
+.font-search { padding: 8px; border-bottom: 1px solid var(--line); flex: none; }
+.font-search input { width: 100%; min-width: 0; height: 32px; padding: 5px 8px; border: 1px solid var(--line); border-radius: var(--radius); background: white; }
+.font-options { overflow-y: auto; min-height: 0; max-height: 280px; padding: 4px; }
+.font-group-label { padding: 7px 8px 3px; font-size: 11px; color: var(--muted); }
+.font-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.font-option > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.font-option:hover, .font-option.keyboard-active { background: #f0f5ff; }
+.font-option[aria-selected=true] { background: var(--selected); color: var(--brand); }
+.font-tick { flex: none; color: var(--brand); font-family: system-ui, sans-serif; }
+.font-popup-foot { flex: none; padding: 6px 8px; border-top: 1px solid var(--line); }
+.font-popup-foot .local-fonts { width: 100%; font-size: 12px; padding: 5px 8px; }
+#local-fonts-status { color: var(--muted); font-size: 11px; margin: 5px 0 0; }

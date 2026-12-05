@@ -55,12 +55,9 @@
       <aside id="typography-panel" class="typography-panel" aria-labelledby="typography-heading" hidden>
         <div class="typography-head"><div><h2 id="typography-heading">排版设置</h2><small>实时预览 · 每份简历独立保存</small></div><button id="typography-close" class="icon quiet" aria-label="关闭排版设置">✕</button></div>
         <div class="typography-scroll" id="typography-fields">
-          <p class="typography-note">留空使用模板默认值。字体优先复用本机资源，找不到时使用备用字体。</p>
-          <datalist id="font-suggestions"><option value="PingFang SC"><option value="Source Han Sans SC"><option value="Noto Sans CJK SC"><option value="Noto Serif CJK SC"><option value="Microsoft YaHei"><option value="SimSun"><option value="Hiragino Sans"><option value="Yu Gothic"><option value="Yu Mincho"><option value="Arial"><option value="Helvetica Neue"><option value="Inter"><option value="Aptos"><option value="Calibri"><option value="Times New Roman"></datalist>
           <fieldset><legend>字体</legend>
-            <button id="local-fonts" type="button" class="secondary local-fonts">读取本机字体</button><p id="local-fonts-status" class="typography-note" role="status">可直接输入字体名称，无需安装额外字体包。</p>
-            <label class="type-row" for="type-font_cjk"><span>中文 / 日文（备用）</span><input id="type-font_cjk" data-typography="font_cjk" type="text" list="font-suggestions" maxlength="100" autocomplete="off" placeholder="系统默认"></label>
-            <label class="type-row" for="type-font_latin"><span>英文（优先）</span><input id="type-font_latin" data-typography="font_latin" type="text" list="font-suggestions" maxlength="100" autocomplete="off" placeholder="系统默认"></label>
+            <div class="type-row"><label for="type-font_cjk">中文 / 日文（备用）</label><div class="font-combobox"><input id="type-font_cjk" data-typography="font_cjk" type="text" maxlength="100" autocomplete="off" placeholder="系统默认"><button type="button" class="font-trigger" data-font-field="type-font_cjk" aria-label="选择中文 / 日文（备用）字体" aria-haspopup="dialog" aria-controls="font-popup" aria-expanded="false"><span class="dropdown-chevron" aria-hidden="true"></span></button></div></div>
+            <div class="type-row"><label for="type-font_latin">英文（优先）</label><div class="font-combobox"><input id="type-font_latin" data-typography="font_latin" type="text" maxlength="100" autocomplete="off" placeholder="系统默认"><button type="button" class="font-trigger" data-font-field="type-font_latin" aria-label="选择英文（优先）字体" aria-haspopup="dialog" aria-controls="font-popup" aria-expanded="false"><span class="dropdown-chevron" aria-hidden="true"></span></button></div></div>
           </fieldset>
           <fieldset><legend>字号 · pt</legend>
             <label class="type-row" for="type-name_size"><span>姓名 H1</span><input id="type-name_size" data-typography="name_size" type="number" min="10" max="40" step="0.5"></label>
@@ -107,5 +104,10 @@
     </div>
     <div class="photo-settings"><img id="photo-preview" alt="当前证件照" hidden><div class="photo-description"><strong>证件照（可选）</strong><small>仅保存在本机当前浏览器，自动压缩；无照片时自动适配。</small><span id="photo-status" role="status"></span></div><input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" hidden><button id="photo-upload" type="button" class="secondary">上传照片</button><button id="photo-remove" type="button" class="secondary" hidden>移除</button></div>
   </dialog>
+  <div id="font-popup" class="font-popup" role="dialog" aria-label="选择字体" hidden>
+    <div class="font-search"><input id="font-search" type="text" placeholder="搜索或输入字体名称…" aria-label="搜索字体" autocomplete="off" maxlength="100" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="font-options"></div>
+    <div id="font-options" class="font-options" role="listbox" aria-label="字体列表"></div>
+    <div class="font-popup-foot"><button id="local-fonts" type="button" class="secondary local-fonts">读取本机字体</button><p id="local-fonts-status" role="status" hidden></p></div>
+  </div>
 </body>
 </html>

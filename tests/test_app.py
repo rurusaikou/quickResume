@@ -83,3 +83,20 @@ class ResumeTest(unittest.TestCase):
             self.assertEqual(self.c.post('/api/export/pdf', json=d).data, b'%PDF-mock')
             renderer.assert_called_once_with(html)
         self.assertEqual(self.c.post('/api/export/md', json=d).data.decode(), d['body'])
+
+    def test_markdown_export_does_not_render_html(self):
+        body = '# 原始简历\n\n- 内容  \n'
+        with patch('app.render_document', side_effect=AssertionError('unexpected rendering')):
+            response = self.c.post('/api/export/md', json={'title': '简历', 'body': body})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.data, body.encode())
+
+    def test_preview_and_formatted_exports_share_rendering(self):
+        data = {'title': '简历', 'body': '# 原文', 'theme': 'business', 'size': 12}
+        with patch('app.render_document', return_value='<h1>共享渲染</h1>') as render:
+            self.assertEqual(self.c.post('/api/render', json=data).json['html'], '<h1>共享渲染</h1>')
+            self.assertEqual(self.c.post('/api/export/html', json=data).data.decode(), '<h1>共享渲染</h1>')
+            with patch('app.generate_pdf', return_value=b'%PDF-mock') as pdf:
+                self.assertEqual(self.c.post('/api/export/pdf', json=data).data, b'%PDF-mock')
+                pdf.assert_called_once_with('<h1>共享渲染</h1>')
+            self.assertEqual(render.call_count, 3)

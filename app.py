@@ -2,10 +2,8 @@ from flask import Flask, render_template, request, jsonify, send_file
 import markdown, bleach, sqlite3, io, re
 from pathlib import Path
 from datetime import datetime, timezone
-import shutil
-import os
 from playwright.sync_api import sync_playwright
-from playwright.sync_api import Error as PlaywrightError
+from browser_runtime import launch_local_browser
 from resume_layout import normalize_theme, layout_resume, normalize_size, typography_css
 
 app = Flask(__name__)
@@ -19,6 +17,18 @@ def db():
     c.row_factory = sqlite3.Row
     c.execute('CREATE TABLE IF NOT EXISTS resumes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL, updated TEXT NOT NULL)')
     return c
+
+def utc_now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def insert_resume(connection, title, body):
+    """Share insertion without changing the caller's transaction boundary."""
+    return connection.execute(
+        'INSERT INTO resumes(title,body,updated) VALUES(?,?,?)',
+        (title, body, utc_now()),
+    ).lastrowid
+
 
 def render_md(body):
     return bleach.clean(markdown.markdown(body, extensions=['extra','sane_lists']), tags=['h1','h2','h3','h4','h5','h6','p','ul','ol','li','strong','em','a','blockquote','pre','code','hr','br','table','thead','tbody','tr','th','td'], attributes={'a':['href','title']}, protocols=['http','https','mailto'], strip=True)
@@ -40,50 +50,7 @@ def generate_pdf(html):
 
     with sync_playwright() as p:
 
-        browser = None
-
-        # 优先使用本地 Chrome、Edge
-        for channel in ['chrome', 'msedge']:
-            try:
-                browser = p.chromium.launch(
-                    channel=channel,
-                    headless=True
-                )
-                app.logger.info(
-                    f'PDF renderer: {channel}'
-                )
-                break
-
-            except PlaywrightError:
-                continue
-
-        # 尝试本地 Chromium 或自定义路径
-        if browser is None:
-            candidates = [
-                os.getenv('PDF_BROWSER_PATH'),
-                '/Applications/Chromium.app/Contents/MacOS/Chromium',
-                shutil.which('chromium'),
-                shutil.which('chromium-browser'),
-                shutil.which('google-chrome'),
-                shutil.which('microsoft-edge'),
-            ]
-
-            for path in candidates:
-                if not path or not Path(path).is_file():
-                    continue
-
-                try:
-                    browser = p.chromium.launch(
-                        executable_path=path,
-                        headless=True
-                    )
-                    app.logger.info(
-                        f'PDF renderer: {path}'
-                    )
-                    break
-
-                except PlaywrightError:
-                    continue
+        browser = launch_local_browser(p, logger=app.logger)
 
         if browser is None:
             raise BrowserUnavailableError(
@@ -134,7 +101,7 @@ def get_resume(id):
 @app.post('/api/resumes')
 def create():
     d=request.get_json(); title=str(d.get('title','新简历')).strip() or '新简历'; body=str(d.get('body',SAMPLE))
-    with db() as c: id=c.execute('INSERT INTO resumes(title,body,updated) VALUES(?,?,?)',(title,body,datetime.now(timezone.utc).isoformat())).lastrowid
+    with db() as c: id = insert_resume(c, title, body)
     return jsonify(id=id,title=title,body=body),201
 
 @app.post('/api/import/rolemi')
@@ -171,8 +138,7 @@ def import_rolemi():
         while c.execute('SELECT 1 FROM resumes WHERE title=? LIMIT 1', (title,)).fetchone():
             title = f'{base}_{suffix}'
             suffix += 1
-        resume_id = c.execute('INSERT INTO resumes(title,body,updated) VALUES(?,?,?)',
-                              (title, data['markdown'], datetime.now(timezone.utc).isoformat())).lastrowid
+        resume_id = insert_resume(c, title, data['markdown'])
     return jsonify(success=True, resumeId=resume_id, title=title,
                    url=f'http://127.0.0.1:5050/?resume={resume_id}'), 201
 
@@ -180,7 +146,7 @@ def import_rolemi():
 def save(id):
     d=request.get_json()
     with db() as c:
-        r=c.execute('UPDATE resumes SET title=?,body=?,updated=? WHERE id=?',(str(d['title']).strip() or '新简历',str(d['body']),datetime.now(timezone.utc).isoformat(),id))
+        r=c.execute('UPDATE resumes SET title=?,body=?,updated=? WHERE id=?',(str(d['title']).strip() or '新简历',str(d['body']),utc_now(),id))
         if not r.rowcount: return 'Not found',404
     return jsonify(ok=True)
 
@@ -189,21 +155,24 @@ def delete(id):
     with db() as c: c.execute('DELETE FROM resumes WHERE id=?',(id,))
     return jsonify(ok=True)
 
+def render_document(data):
+    """One rendering contract for preview and all formatted exports."""
+    return document(data['body'], data.get('theme'), data.get('size', 10.5),
+                    data.get('photo', ''), data.get('typography'))
+
+
 @app.post('/api/render')
 def preview():
-    d=request.get_json(); return jsonify(html=document(d['body'],d.get('theme'),d.get('size',10.5),d.get('photo',''),d.get('typography')))
+    return jsonify(html=render_document(request.get_json()))
 
 @app.post('/api/export/<kind>')
 def export(kind):
     d = request.get_json()
 
-    html = document(
-        d['body'],
-        d.get('theme'),
-        d.get('size', 10.5),
-        d.get('photo', ''),
-        d.get('typography')
-    )
+    if kind not in ('pdf', 'html', 'md'):
+        return 'Not found', 404
+    # Markdown export is a source download; it does not need HTML rendering.
+    html = render_document(d) if kind != 'md' else None
 
     name = re.sub(
         r'[/\\\x00-\x1f]',
@@ -237,9 +206,6 @@ def export(kind):
     elif kind == 'md':
         data = d['body'].encode('utf-8')
         mime = 'text/markdown'
-
-    else:
-        return 'Not found', 404
 
     return send_file(
         io.BytesIO(data),

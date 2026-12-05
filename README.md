@@ -1,5 +1,19 @@
 # QuickResume
-本地 Markdown 简历管理器，无需账号、云服务或 AI API。
+> 专注于简历内容，而不是简历格式。
+> Focus on what you write, not how you format it.
+
+QuickResume 是一款本地优先的 Markdown 简历工作台，无需账号、云服务或 AI API。
+
+## 产品理念
+
+写简历真正需要投入精力的，是梳理经历、提炼贡献、表达能力，以及针对目标岗位组织内容，而不是反复调整字号、对齐方式和页边距。QuickResume 将内容与排版分离，让用户把时间留给更重要的内容本身。
+
+- **内容优先**：以 Markdown 为简历原文，编辑内容时实时预览，不必手动维护文档格式。
+- **排版自动化**：提供专业模板、可复用的排版设置与 PDF 导出；精细调整按需使用，而不是每次重做。
+- **面向真实求职**：管理不同岗位的简历版本，支持 RoleMI 单向导入，保留原始简历，不覆盖已有版本。
+- **本地优先**：简历保存在本机，保持工具轻量、独立，不依赖账号或额外 AI 服务。
+
+QuickResume 的目标不是提供尽可能多的模板，而是降低从内容修改到可投递简历的成本。
 
 ## 安装与启动
 需要 Python 3.10+。PDF 导出优先复用已安装的 Chrome、Edge 或 Chromium，无需下载新的浏览器或字体。
@@ -59,10 +73,13 @@ Python、SQL、Java
 
 
 ## 结构
-- app.py：API、Markdown 解析与清理、SQLite、本地浏览器 PDF 导出。
+- `app.py`：HTTP API、SQLite 简历读写、Markdown 解析与清理、统一文档渲染入口和 PDF 导出协调。
+- `browser_runtime.py`：生产 PDF 与浏览器测试共用的本地浏览器发现和启动逻辑。
 - resume_layout.py：简历文档结构和模板布局。
 - templates/index.html、static/workspace.*：编辑器、预览、管理界面和模板面板。
 - static/resume.css：两种模板的简历与打印样式。
+
+设计约定：Markdown 正文与外观设置分别管理；普通创建与 RoleMI 导入共用数据库插入方法，但导入保持独立的原子防重名事务；A4 预览和 HTML/PDF 导出共用渲染入口，Markdown 下载直接返回原文。前端保持单入口，避免为小型本地应用引入额外构建工具。
 
 ## 测试
 安装依赖后运行 `python -m unittest discover -s tests -v`。浏览器测试使用本机已安装的浏览器，不下载 Chromium。无本地浏览器时相关测试跳过。

@@ -14,7 +14,8 @@ let photoData = '', typography = {}, bodySize = 10.5, typographyPreviousLayout =
 const themeAliases = { classic: 'minimal', modern: 'business', 'modern-dual': 'minimal' };
 const themeNames = { minimal: '极简专业', business: '商务蓝' };
 function normalizeTheme(value) { const theme = themeAliases[value] || value; return Object.hasOwn(themeNames, theme) ? theme : 'minimal'; }
-const payload = () => ({ title: $('title').value, body: editor.value, theme: $('theme').value, size: bodySize, photo: photoData, typography: { ...typography } });
+const documentContent = () => ({ title: $('title').value, body: editor.value });
+const payload = () => ({ ...documentContent(), ...appearanceSettings() });
 const pdfFingerprint = d => JSON.stringify([d.body, d.theme, d.size, d.photo, d.typography]);
 // Local preferences and API helpers
 function readSetting(key, fallback) { try {
@@ -142,7 +143,7 @@ function save() {
     clearTimeout(saveTimer);
     if (!dirty || current === null)
         return saveQueue;
-    const id = current, { photo, typography, ...data } = payload(), version = revision;
+    const id = current, data = documentContent(), version = revision;
     saveQueue = saveQueue.catch(() => { }).then(async () => {
         // A queued duplicate of an already saved revision does not need a write.
         if (current === id && revision === version && !dirty)
@@ -253,6 +254,9 @@ function normalizeBodySize(value) {
     const n = Number(value);
     return Number.isFinite(n) && n >= 8 && n <= 16 ? n : 10.5;
 }
+function validFontName(name) {
+    return typeof name === 'string' && name.length <= 100 && /^[\p{L}\p{N}_ .&()+-]+$/u.test(name);
+}
 function typographyValue(field, value) {
     if (value === '' || value == null) return undefined;
     if (field.type === 'number') {
@@ -262,7 +266,7 @@ function typographyValue(field, value) {
     if (typeof value !== 'string') return undefined;
     const text = value.trim();
     if (field.dataset.typography.startsWith('font_'))
-        return text.length <= 100 && /^[\p{L}\p{N}_ .&()+-]+$/u.test(text) ? text : undefined;
+        return validFontName(text) ? text : undefined;
     return /^#[0-9a-f]{6}$/i.test(text) ? text : undefined;
 }
 function sanitizeTypography(raw) {
@@ -955,8 +959,7 @@ $('local-fonts').onclick = async () => {
     message.textContent = '正在读取…';
     try {
         const fonts = await window.queryLocalFonts();
-        localFontNames = [...new Set(fonts.map(font => font.family).filter(name =>
-            typeof name === 'string' && name.length <= 100 && /^[\p{L}\p{N}_ .&()+-]+$/u.test(name)))].sort((a,b) => a.localeCompare(b));
+        localFontNames = [...new Set(fonts.map(font => font.family).filter(validFontName))].sort((a,b) => a.localeCompare(b));
         button.textContent = '刷新本机字体';
         message.hidden = true;
         renderFontOptions();

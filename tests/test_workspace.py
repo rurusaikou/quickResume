@@ -5,13 +5,12 @@ Uses an installed Chrome/Edge/Chromium, without downloading browsers.
 """
 import base64
 import json
-import os
 from pathlib import Path
 import re
-import shutil
 import unittest
 
-from playwright.sync_api import Error, sync_playwright
+from playwright.sync_api import sync_playwright
+from browser_runtime import launch_local_browser
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = '# 示例姓名\n\n## 个人优势\n中文、日本語、English\n\n- test'
@@ -67,25 +66,10 @@ MOCK = r"""({rows, pdf, css}) => {
 }"""
 
 
-def launch_local(p):
-    candidates = [{'channel': 'chrome'}, {'channel': 'msedge'}]
-    paths = [os.environ.get('PDF_BROWSER_PATH'),
-             '/Applications/Chromium.app/Contents/MacOS/Chromium',
-             shutil.which('chromium'), shutil.which('chromium-browser'),
-             shutil.which('google-chrome'), shutil.which('microsoft-edge')]
-    candidates += [{'executable_path': path} for path in paths if path and Path(path).is_file()]
-    for options in candidates:
-        try:
-            return p.chromium.launch(headless=True, **options)
-        except Error:
-            pass
-    return None
-
-
 class WorkspaceTest(unittest.TestCase):
     def test_workspace(self):
         with sync_playwright() as p:
-            browser = launch_local(p)
+            browser = launch_local_browser(p)
             if browser is None:
                 self.skipTest('No installed Chrome, Edge, or Chromium')
             try:

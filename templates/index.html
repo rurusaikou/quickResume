@@ -1,407 +1,60 @@
 <!doctype html>
-<html lang="zh">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Resume Studio</title>
-    <style>
-      * {
-        box-sizing: border-box;
-      }
-      body {
-        margin: 0;
-        background: #eef0f4;
-        color: #20242e;
-        font:
-          14px system-ui,
-          sans-serif;
-      }
-      header {
-        height: 66px;
-        background: white;
-        border-bottom: 1px solid #ddd;
-        display: flex;
-        align-items: center;
-        padding: 0 22px;
-        gap: 10px;
-        flex-wrap: wrap;
-      }
-      header strong {
-        font-size: 19px;
-        margin-right: 15px;
-      }
-      button,
-      select,
-      input {
-        font: inherit;
-        border: 1px solid #d5d8df;
-        background: white;
-        border-radius: 7px;
-        padding: 8px;
-        color: inherit;
-      }
-      button {
-        cursor: pointer;
-      }
-      button:hover {
-        background: #e9ebf3;
-      }
-      button.primary {
-        background: #323e65;
-        color: white;
-        border-color: #323e65;
-      }
-      #title {
-        flex: 1;
-        min-width: 120px;
-      }
-      #status {
-        color: #646b78;
-        font-size: 12px;
-      }
-      main {
-        display: grid;
-        grid-template-columns: 220px minmax(260px, 1fr) minmax(320px, 1.2fr);
-        height: calc(100vh - 66px);
-      }
-      aside {
-        background: #fafafa;
-        border-right: 1px solid #ddd;
-        padding: 15px;
-        overflow: auto;
-      }
-      aside button {
-        width: 100%;
-        text-align: left;
-        margin-bottom: 7px;
-      }
-      aside button.active {
-        background: #e0e5f5;
-        border-color: #a8b3d5;
-      }
-      section {
-        min-width: 0;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-      }
-      .bar {
-        height: 59px;
-        flex: none;
-        padding: 12px;
-        background: #fafafa;
-        border-bottom: 1px solid #ddd;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        flex-wrap: wrap;
-      }
-      textarea {
-        flex: 1;
-        resize: none;
-        border: 0;
-        padding: 20px;
-        background: white;
-        font:
-          14px/1.7 ui-monospace,
-          monospace;
-        outline: none;
-        min-height: 200px;
-      }
-      .paper {
-        overflow: auto;
-        flex: 1;
-        padding: 20px;
-      }
-      iframe {
-        display: block;
-        border: 0;
-        background: white;
-        width: 210mm;
-        min-height: 297mm;
-        box-shadow: 0 2px 12px #0002;
-        transform-origin: top left;
-      }
-      small {
-        color: #697180;
-      }
-      @media (max-width: 900px) {
-        main {
-          grid-template-columns: 150px 1fr;
-          height: auto;
-        }
-        section:last-child {
-          grid-column: 1/-1;
-        }
-        .paper {
-          height: 650px;
-        }
-        textarea {
-          height: 550px;
-        }
-        header {
-          height: auto;
-          padding: 12px;
-        }
-      }
-    </style>
-  </head>
-  <body>
-    <header>
-      <strong>Resume Studio</strong
-      ><input id="title" aria-label="简历名称" placeholder="简历名称" /><span
-        id="status"
-      ></span
-      ><button id="save">保存</button
-      ><button id="pdf" class="primary">导出 PDF</button
-      ><button id="html">HTML</button><button id="md">Markdown</button>
-    </header>
-    <main>
-      <aside>
-        <button id="new" class="primary">＋ 新建简历</button
-        ><button id="copy">复制当前版本</button
-        ><button id="delete">删除当前版本</button
-        ><button id="import">导入 Markdown</button
-        ><input type="file" id="file" accept=".md,.markdown,.txt" hidden />
-        <hr />
-        <small>我的简历</small>
-        <div id="list"></div>
-      </aside>
-      <section>
-        <div class="bar">
-          <b>Markdown 编辑器</b><small>修改后自动保存</small>
-        </div>
-        <textarea
-          id="body"
-          spellcheck="false"
-          aria-label="Markdown 内容"
-        ></textarea>
-      </section>
-      <section>
-        <div class="bar">
-          <b>HTML 预览</b
-          ><select id="theme" aria-label="模板">
-            <option value="classic">经典</option>
-            <option value="modern">现代</option></select
-          ><label
-            >字号
-            <select id="size">
-              <option>9</option>
-              <option selected>10.5</option>
-              <option>11</option>
-              <option>12</option>
-            </select></label
-          >
-        </div>
-        <div class="paper">
-          <iframe id="preview" sandbox="" title="简历预览"></iframe>
-        </div>
-      </section>
-    </main>
-    <script>
-      const $ = (id) => document.getElementById(id);
-      let current = null,
-        timer,
-        rev = 0,
-        previewRev = 0,
-        dirty = false,
-        queue = Promise.resolve();
-      const payload = () => ({
-        title: $("title").value,
-        body: $("body").value,
-        theme: $("theme").value,
-        size: Number($("size").value),
-      });
-      async function api(url, method = "GET", data) {
-        let r = await fetch(url, {
-          method,
-          headers: { "Content-Type": "application/json" },
-          ...(data === undefined ? {} : { body: JSON.stringify(data) }),
-        });
-        if (!r.ok) throw Error(await r.text());
-        return r.json();
-      }
-      function status(s) {
-        $("status").textContent = s;
-      }
-      function fail(e) {
-        status("操作失败：" + e.message);
-      }
-      async function list() {
-        let rows = await api("/api/resumes");
-        $("list").replaceChildren();
-        for (let row of rows) {
-          let b = document.createElement("button");
-          b.textContent = row.title;
-          b.className = row.id === current ? "active" : "";
-          b.onclick = () => act(() => open(row.id));
-          $("list").append(b);
-        }
-        return rows;
-      }
-      async function preview() {
-        let n = ++previewRev;
-        let d = await api("/api/render", "POST", payload());
-        if (n === previewRev) $("preview").srcdoc = d.html;
-      }
-      function save() {
-        clearTimeout(timer);
-        if (!dirty || !current) return queue;
-        let id = current,
-          d = payload(),
-          n = rev;
-        queue = queue
-          .catch(() => {})
-          .then(async () => {
-            await api("/api/resumes/" + id, "PUT", d);
-            if (current === id && rev === n) {
-              dirty = false;
-              status("已保存");
-              await list();
-            }
-          });
-        return queue;
-      }
-      async function load(d) {
-        current = d.id;
-        $("title").value = d.title;
-        $("body").value = d.body;
-        dirty = false;
-        rev++;
-        status("已保存");
-        await Promise.all([list(), preview()]);
-      }
-      async function open(id) {
-        await save();
-        await load(await api("/api/resumes/" + id));
-      }
-      async function create(d) {
-        await save();
-        await load(await api("/api/resumes", "POST", d));
-      }
-      function changed() {
-        dirty = true;
-        rev++;
-        status("未保存");
-        clearTimeout(timer);
-        timer = setTimeout(() => save().catch(fail), 500);
-        preview().catch(fail);
-      }
-      function act(fn) {
-        Promise.resolve().then(fn).catch(fail);
-      }
-      $("title").oninput = changed;
-      $("body").oninput = changed;
-      $("theme").onchange = () => preview().catch(fail);
-      $("size").onchange = () => preview().catch(fail);
-      $("save").onclick = () => act(save);
-      $("new").onclick = () => act(() => create({ title: "新简历" }));
-      $("copy").onclick = () =>
-        act(() =>
-          create({ ...payload(), title: $("title").value + " - 副本" }),
-        );
-      $("delete").onclick = () =>
-        act(async () => {
-          if (!current || !confirm("确定删除当前简历？")) return;
-          await save();
-          await api("/api/resumes/" + current, "DELETE");
-          current = null;
-          let rows = await list();
-          if (rows.length) await open(rows[0].id);
-          else await create({});
-        });
-      $("import").onclick = () => $("file").click();
-      $("file").onchange = () =>
-        act(async () => {
-          let f = $("file").files[0];
-          if (f)
-            await create({
-              title: f.name.replace(/\.[^.]+$/, ""),
-              body: await f.text(),
-            });
-          $("file").value = "";
-        });
-      for (const kind of ["pdf", "html", "md"]) {
-        $(kind).onclick = () =>
-          act(async () => {
-            const d = payload();
-
-            status("正在导出");
-
-            const r = await fetch("/api/export/" + kind, {
-              method: "POST",
-              headers: {
-                "Content-Type": "application/json",
-              },
-              body: JSON.stringify(d),
-            });
-
-            // 没有可用的本地浏览器时，降级为原生打印
-            if (kind === "pdf" && r.status === 503) {
-              const error = await r.json();
-
-              if (error.code === "BROWSER_UNAVAILABLE") {
-                const result = await api("/api/render", "POST", d);
-
-                const blob = new Blob([result.html], {
-                  type: "text/html;charset=utf-8",
-                });
-
-                const url = URL.createObjectURL(blob);
-
-                const link = document.createElement("a");
-                link.href = url;
-                link.target = "_blank";
-                link.rel = "noopener";
-                link.textContent = "打开简历打印页面";
-
-                $("status").replaceChildren(
-                  "未找到本地兼容浏览器，请打开页面后打印：",
-                  link,
-                );
-
-                link.addEventListener(
-                  "click",
-                  () => {
-                    setTimeout(() => URL.revokeObjectURL(url), 60000);
-                  },
-                  { once: true },
-                );
-
-                return;
-              }
-
-              throw Error(error.message);
-            }
-
-            if (!r.ok) {
-              throw Error(await r.text());
-            }
-
-            const url = URL.createObjectURL(await r.blob());
-
-            const a = document.createElement("a");
-
-            a.href = url;
-            a.download = (d.title || "resume") + "." + kind;
-            a.click();
-
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-            status(dirty ? "未保存" : "导出完成");
-          });
-      }
-      window.addEventListener("beforeunload", (e) => {
-        if (dirty) {
-          e.preventDefault();
-          e.returnValue = "";
-        }
-      });
-      act(async () => {
-        let rows = await list();
-        if (rows.length) await open(rows[0].id);
-        else await create({});
-      });
-    </script>
-  </body>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>QuickResume</title>
+  <link rel="icon" href="{{ url_for('static', filename='quickresume.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css') }}">
+  <script defer src="{{ url_for('static', filename='workspace.js') }}"></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10zM13 3v7h7M8 14h8M8 17h5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 16v4h16v-4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-layout" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 4v16"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="m14 5 5 5M4 20l5-1L21 7l-5-5L4 14z"/></symbol>
+  </svg>
+  <header class="topbar">
+    <div class="brand"><img src="{{ url_for('static', filename='quickresume.svg') }}" alt=""><strong>QuickResume</strong></div>
+    <div class="document-title"><input id="title" aria-label="简历名称" placeholder="简历名称"><button id="rename" class="icon quiet" title="重命名简历" aria-label="重命名简历"><svg><use href="#i-edit"/></svg></button></div>
+    <div class="status-area"><div id="status" role="status" aria-live="polite" class="status"></div><a id="print-fallback" target="_blank" rel="noopener" hidden>打开简历打印页面</a></div>
+    <div class="top-actions">
+      <button id="save" class="secondary" title="保存 (Ctrl/⌘+S)">保存</button>
+      <button id="focus-preview" class="secondary"><svg><use href="#i-eye"/></svg>预览</button>
+      <button id="layout" class="icon secondary" title="切换双栏/编辑模式" aria-label="切换双栏或编辑模式"><svg><use href="#i-layout"/></svg></button>
+      <div class="export-group"><button id="pdf" class="primary">导出 PDF</button><button id="export-menu" class="primary export-arrow" aria-label="其他导出格式" aria-expanded="false">⌄</button><div id="export-options" class="menu" hidden><button id="html">HTML (.html)</button><button id="md">Markdown (.md)</button></div></div>
+    </div>
+  </header>
+  <main id="workspace" class="workspace" data-mode="split">
+    <aside class="library" aria-label="我的简历">
+      <div class="library-head"><h1>我的简历 <span id="count">0</span></h1><button id="new" class="icon secondary" title="新建简历" aria-label="新建简历"><svg><use href="#i-plus"/></svg></button></div>
+      <label class="search"><svg><use href="#i-search"/></svg><input id="search" placeholder="搜索简历…" aria-label="搜索简历"></label>
+      <div id="list" class="resume-list"></div>
+      <div class="library-foot"><button id="import" class="secondary"><svg><use href="#i-upload"/></svg>导入 Markdown</button><input type="file" id="file" accept=".md,.markdown,.txt" hidden><small>本地存储 · 仅保存在此设备</small></div>
+    </aside>
+    <section class="editor" aria-label="简历编辑器">
+      <div class="bar editor-bar"><div class="tabs"><button id="tab-md" class="tab active" aria-pressed="true">Markdown 编辑</button><button id="tab-html" class="tab" aria-pressed="false">HTML</button></div><div class="bar-actions"><label class="switch-label">自动换行 <input id="wrap" type="checkbox" checked><span class="switch"></span></label><button id="focus-editor" class="icon quiet" title="最大化编辑区" aria-label="最大化编辑区"><svg><use href="#i-expand"/></svg></button></div></div>
+      <div id="format" class="format" role="toolbar" aria-label="Markdown 格式">
+        <button data-format="h1" title="一级标题">H₁</button><button data-format="h2" title="二级标题">H₂</button><button data-format="h3" title="三级标题">H₃</button><span></span><button data-format="bold" title="粗体"><b>B</b></button><button data-format="italic" title="斜体"><i>I</i></button><button data-format="ul" title="无序列表">☷</button><button data-format="ol" title="有序列表">1.</button><span></span><button data-format="link" title="链接">↗</button><button data-format="code" title="行内代码">&lt;/&gt;</button><button data-format="quote" title="引用">❝</button><span></span><button data-format="undo" title="撤销">↶</button><button data-format="redo" title="重做">↷</button>
+      </div>
+      <div id="editor-surface" class="editor-surface"><div id="highlight" class="highlight" aria-hidden="true"></div><textarea id="body" spellcheck="false" aria-label="Markdown 内容" wrap="soft"></textarea></div>
+      <textarea id="html-source" class="html-source" readonly spellcheck="false" aria-label="生成的 HTML 源码" hidden></textarea>
+      <footer class="editor-footer"><span id="stats">字数：0　行数：0</span><span id="document-meta">A4 · 10.5 pt · 经典模板</span></footer>
+    </section>
+    <div id="splitter" class="splitter" role="separator" aria-label="调整编辑和预览宽度" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="46" tabindex="0"></div>
+    <section class="preview-panel" aria-label="简历预览">
+      <div class="bar preview-bar"><div class="tabs"><button id="tab-a4" class="tab active" aria-pressed="true">A4 预览</button><button id="tab-pdf" class="tab" aria-pressed="false">PDF 预览</button></div><div class="bar-actions preview-options"><select id="theme" aria-label="模板"><option value="classic">经典</option><option value="modern">现代</option></select><label class="size-label">字号 <select id="size" aria-label="字号"><option>9</option><option selected>10.5</option><option>11</option><option>12</option></select></label><div id="zoom-controls" class="zoom"><button id="zoom-out" title="缩小" aria-label="缩小">−</button><button id="zoom-fit" title="适应宽度">适应</button><button id="zoom-in" title="放大" aria-label="放大">＋</button></div><button id="focus-paper" class="icon quiet" title="最大化预览" aria-label="最大化预览"><svg><use href="#i-expand"/></svg></button></div></div>
+      <div id="paper" class="paper"><div id="paper-sheet" class="paper-sheet"><iframe id="preview" sandbox="allow-same-origin" title="A4 宽度实时预览"></iframe></div></div>
+      <div id="pdf-pane" class="pdf-pane" hidden><div class="pdf-message"><span id="pdf-status" role="status">点击刷新生成实际 PDF</span><button id="refresh-pdf" class="secondary">刷新 PDF</button><a id="open-pdf" target="_blank" rel="noopener" hidden>在新窗口打开</a></div><iframe id="pdf-frame" title="实际 PDF 分页预览"></iframe></div>
+      <footer id="preview-footer" class="preview-footer">实时 HTML · A4 宽度 · 实际分页请切换 PDF 预览</footer>
+    </section>
+  </main>
+</body>
 </html>

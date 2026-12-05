@@ -1,0 +1,191 @@
+"""Offline UI smoke test; exercises the real workspace with mock API responses.
+
+Run: python -m unittest discover -s tests -p test_workspace.py
+Uses an installed Chrome/Edge/Chromium, without downloading browsers.
+"""
+import base64
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import unittest
+
+from playwright.sync_api import Error, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+SAMPLE = '# 示例姓名\n\n## 个人优势\n中文、日本語、English\n\n- test'
+MOCK = r"""({rows, pdf, css}) => {
+  const store = new Map();
+  Object.defineProperty(window, 'localStorage', {value: {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+    removeItem: k => store.delete(k)
+  }});
+  window.testRows = rows;
+  window.exportCount = 0;
+  window.unavailable = false;
+  const json = (x, status = 200) => new Response(JSON.stringify(x), {
+    status, headers: {'Content-Type': 'application/json'}
+  });
+  const escape = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  const render = d => '<!doctype html><html><head><meta charset="utf-8"><style>' + css +
+    '</style></head><body><main class="resume">' + d.body.split('\n').map(line => {
+      const m = line.match(/^(#{1,6}) (.*)/);
+      return m ? `<h${m[1].length}>${escape(m[2])}</h${m[1].length}>` : `<p>${escape(line)}</p>`;
+    }).join('') + '</main></body></html>';
+  window.fetch = async (url, opts = {}) => {
+    const d = opts.body ? JSON.parse(opts.body) : {}, method = opts.method || 'GET';
+    if (url === '/api/resumes' && method === 'GET') return json(testRows);
+    if (url === '/api/resumes' && method === 'POST') {
+      const row = {id: Math.max(0, ...testRows.map(r => r.id)) + 1,
+        title: d.title || '新简历', body: d.body || '# 新简历', updated: new Date().toISOString()};
+      testRows.push(row); return json(row, 201);
+    }
+    if (url.startsWith('/api/resumes/')) {
+      const id = Number(url.split('/').pop()), row = testRows.find(r => r.id === id);
+      if (method === 'GET') return json(row);
+      if (method === 'PUT') { Object.assign(row, d); return json({ok: true}); }
+      if (method === 'DELETE') { window.testRows = testRows.filter(r => r.id !== id); return json({ok: true}); }
+    }
+    if (url === '/api/render') return json({html: render(d)});
+    if (url === '/api/export/pdf') {
+      exportCount++;
+      if (unavailable) return json({code: 'BROWSER_UNAVAILABLE', message: 'no browser'}, 503);
+      return new Response(Uint8Array.from(atob(pdf), x => x.charCodeAt(0)), {
+        headers: {'Content-Type': 'application/pdf'}
+      });
+    }
+    if (url === '/api/export/md') return new Response(d.body);
+    if (url === '/api/export/html') return new Response(render(d));
+    return json({}, 404);
+  };
+}"""
+
+
+def launch_local(p):
+    candidates = [{'channel': 'chrome'}, {'channel': 'msedge'}]
+    paths = [os.environ.get('PDF_BROWSER_PATH'),
+             '/Applications/Chromium.app/Contents/MacOS/Chromium',
+             shutil.which('chromium'), shutil.which('chromium-browser'),
+             shutil.which('google-chrome'), shutil.which('microsoft-edge')]
+    candidates += [{'executable_path': path} for path in paths if path and Path(path).is_file()]
+    for options in candidates:
+        try:
+            return p.chromium.launch(headless=True, **options)
+        except Error:
+            pass
+    return None
+
+
+class WorkspaceTest(unittest.TestCase):
+    def test_workspace(self):
+        with sync_playwright() as p:
+            browser = launch_local(p)
+            if browser is None:
+                self.skipTest('No installed Chrome, Edge, or Chromium')
+            try:
+                fixture = browser.new_page()
+                fixture.set_content('<h1>Example PDF</h1>')
+                pdf = base64.b64encode(fixture.pdf()).decode()
+                fixture.close()
+                page = browser.new_page(viewport={'width': 1646, 'height': 928}, accept_downloads=True)
+                page.set_default_timeout(10000)
+                errors = []
+                page.on('pageerror', lambda e: errors.append(str(e)))
+                html = (ROOT / 'templates/index.html').read_text(encoding='utf-8')
+                css = (ROOT / 'static/workspace.css').read_text(encoding='utf-8')
+                # Inline assets so the smoke test does not require a running Flask server.
+                html = re.sub(r'<link rel="icon"[^>]*>', '', html)
+                html = re.sub(r'<link rel="stylesheet"[^>]*>', lambda _: '<style>' + css + '</style>', html)
+                html = re.sub(r'<script defer[^>]*></script>', '', html)
+                logo = base64.b64encode((ROOT / 'static/quickresume.svg').read_bytes()).decode()
+                html = html.replace("{{ url_for('static', filename='quickresume.svg') }}", 'data:image/svg+xml;base64,' + logo)
+                rows = [dict(id=i, title=title, body=SAMPLE, updated='2026-12-05T05:00:00Z')
+                        for i, title in enumerate(['AI产品经理简历', 'AI解决方案顾问简历', 'IT咨询简历', '系统工程师简历'], 1)]
+                page.set_content(html)
+                page.evaluate(MOCK, {'rows': rows, 'pdf': pdf,
+                    'css': (ROOT / 'static/resume.css').read_text(encoding='utf-8')})
+                page.add_script_tag(content=(ROOT / 'static/workspace.js').read_text(encoding='utf-8'))
+                page.wait_for_function("document.querySelector('#preview').contentDocument?.querySelector('h1')?.textContent === '示例姓名'")
+                page.wait_for_function("!document.querySelector('#title').readOnly")
+                # Search, edit, autosave, HTML source and formatting.
+                page.locator('#search').fill('IT')
+                self.assertEqual(page.locator('.resume-row').count(), 1)
+                page.locator('#search').fill('')
+                self.assertEqual(page.locator('.resume-row').count(), 4)
+                page.locator('#body').fill('# 修改后的简历\n\n- test')
+                page.wait_for_function("testRows[0].body.startsWith('# 修改')")
+                page.wait_for_function("document.querySelector('#preview').contentDocument?.querySelector('h1')?.textContent === '修改后的简历'")
+                page.locator('#tab-html').click()
+                self.assertIn('<h1>', page.locator('#html-source').input_value())
+                page.locator('#tab-md').click()
+                page.locator('#body').evaluate('(e) => {e.focus(); e.setSelectionRange(e.value.length-4,e.value.length)}')
+                page.locator('[data-format=bold]').click()
+                self.assertIn('**test**', page.locator('#body').input_value())
+                # Actual PDF endpoint is called only on demand; changing content marks it stale.
+                page.locator('#tab-pdf').click()
+                page.wait_for_function("document.querySelector('#pdf-status').textContent === 'PDF 已就绪'")
+                self.assertTrue(page.locator('#pdf-frame').get_attribute('src').startswith('blob:'))
+                self.assertEqual(page.evaluate('exportCount'), 1)
+                page.locator('#body').fill('# Another')
+                self.assertIn('刷新', page.locator('#pdf-status').inner_text())
+                self.assertEqual(page.evaluate('exportCount'), 1)
+                page.locator('#refresh-pdf').click()
+                page.wait_for_function("document.querySelector('#pdf-status').textContent === 'PDF 已就绪'")
+                self.assertEqual(page.evaluate('exportCount'), 2)
+                # Zoom, resizable split and focus mode.
+                page.locator('#tab-a4').click()
+                page.wait_for_function("document.querySelector('#paper-sheet').getBoundingClientRect().width > 0")
+                old = page.locator('#paper-sheet').bounding_box()['width']
+                page.locator('#zoom-in').click()
+                self.assertGreater(page.locator('#paper-sheet').bounding_box()['width'], old)
+                page.locator('#zoom-fit').click()
+                page.locator('#splitter').focus()
+                page.keyboard.press('ArrowRight')
+                self.assertEqual(page.locator('#splitter').get_attribute('aria-valuenow'), '49')
+                page.locator('#focus-editor').click()
+                self.assertEqual(page.locator('#workspace').get_attribute('data-mode'), 'edit')
+                page.locator('#layout').click()
+                self.assertEqual(page.locator('#workspace').get_attribute('data-mode'), 'split')
+                # Download and fallback when no local PDF browser is available.
+                with page.expect_download() as download:
+                    page.locator('#pdf').click()
+                self.assertTrue(download.value.suggested_filename.endswith('.pdf'))
+                page.locator('#export-menu').click()
+                with page.expect_download() as download:
+                    page.locator('#md').click()
+                self.assertTrue(download.value.suggested_filename.endswith('.md'))
+                page.evaluate('unavailable = true')
+                page.locator('#pdf').click()
+                page.wait_for_selector('#print-fallback')
+                self.assertTrue(page.locator('#print-fallback').get_attribute('href').startswith('blob:'))
+                page.evaluate('unavailable = false')
+                # Document actions and appearance persistence.
+                page.locator('.row-menu').first.click()
+                page.get_by_role('button', name='复制简历', exact=True).click()
+                page.wait_for_function("document.querySelector('#title').value.endsWith('副本') && !document.querySelector('#title').readOnly")
+                self.assertEqual(page.evaluate('testRows.length'), 5)
+                self.assertIsNone(page.locator('#pdf-frame').get_attribute('src'))
+                page.locator('#theme').select_option('modern')
+                page.locator('#size').select_option('11')
+                page.locator('.resume-select').first.click()
+                page.wait_for_function("document.querySelector('#title').value === 'AI产品经理简历' && !document.querySelector('#title').readOnly")
+                page.locator('.resume-select').last.click()
+                page.wait_for_function("document.querySelector('#title').value.endsWith('副本') && !document.querySelector('#title').readOnly")
+                self.assertEqual(page.locator('#theme').input_value(), 'modern')
+                self.assertEqual(page.locator('#size').input_value(), '11')
+                page.on('dialog', lambda dialog: dialog.accept())
+                page.locator('.row-menu').last.click()
+                page.get_by_role('button', name='删除简历', exact=True).click()
+                page.wait_for_function("document.querySelector('#count').textContent === '4'")
+                self.assertEqual(page.evaluate('testRows.length'), 4)
+                page.set_viewport_size({'width': 850, 'height': 800})
+                self.assertFalse(page.locator('#splitter').is_visible())
+                self.assertEqual(errors, [])
+            finally:
+                browser.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

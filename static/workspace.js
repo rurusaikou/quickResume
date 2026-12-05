@@ -1,0 +1,606 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const editor = $('body');
+const workspace = $('workspace');
+const A4_WIDTH = 210 * 96 / 25.4;
+const A4_HEIGHT = 297 * 96 / 25.4;
+let current = null, rows = [], dirty = false, revision = 0;
+let saveTimer, renderTimer, saveQueue = Promise.resolve(), renderVersion = 0;
+let navigating = false, exporting = false, editorMode = 'md';
+let zoom = null, sheetHeight = A4_HEIGHT, split = 46, frameObserver;
+let pdfUrl = '', pdfKey = '', pdfTask = null, pdfTaskKey = '', pdfVersion = 0;
+let fallbackUrl = '', rowMenu = null, rowMenuTrigger = null;
+const payload = () => ({ title: $('title').value, body: editor.value, theme: $('theme').value, size: Number($('size').value) });
+const pdfFingerprint = d => JSON.stringify([d.body, d.theme, d.size]);
+// Local preferences and API helpers
+function readSetting(key, fallback) { try {
+    return JSON.parse(localStorage.getItem('quickresume.' + key)) ?? fallback;
+}
+catch {
+    return fallback;
+} }
+function writeSetting(key, value) { try {
+    localStorage.setItem('quickresume.' + key, JSON.stringify(value));
+}
+catch { } }
+function svg(name) { const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); const use = document.createElementNS(el.namespaceURI, 'use'); use.setAttribute('href', '#i-' + name); el.append(use); return el; }
+async function api(url, method = 'GET', data) {
+    const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
+    if (!r.ok)
+        throw Error(await r.text());
+    return r.json();
+}
+function status(message, kind = '') {
+    const el = $('status');
+    el.className = 'status ' + kind;
+    el.replaceChildren();
+    if (kind === 'saved')
+        el.append(svg('check'));
+    el.append(document.createTextNode(message));
+}
+function savedStatus() { status('已自动保存 · ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }), 'saved'); }
+function fail(e) { status('操作失败：' + e.message, 'error'); }
+function act(fn) { Promise.resolve().then(fn).catch(fail); }
+function timeLabel(value) {
+    const d = new Date(value);
+    if (!Number.isFinite(d.getTime()))
+        return '';
+    const time = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    return (d.toDateString() === new Date().toDateString() ? '今天' : d.toLocaleDateString('zh-CN', { month: 'short', day: 'numeric' })) + ' ' + time;
+}
+// Resume library
+function closeRowMenu(restore = false) {
+    if (rowMenu)
+        rowMenu.remove();
+    if (rowMenuTrigger) {
+        rowMenuTrigger.setAttribute('aria-expanded', 'false');
+        if (restore && rowMenuTrigger.isConnected)
+            rowMenuTrigger.focus();
+    }
+    rowMenu = rowMenuTrigger = null;
+}
+function showRowMenu(row, trigger) {
+    const wasOpen = rowMenuTrigger === trigger;
+    closeRowMenu();
+    if (wasOpen)
+        return;
+    const menu = document.createElement('div');
+    menu.className = 'menu row-popover';
+    const actions = [['重命名', async () => { if (current !== row.id)
+                await openResume(row.id); $('title').focus(); $('title').select(); }], ['复制简历', () => copyResume(row.id)], ['删除简历', () => deleteResume(row.id)]];
+    for (const [label, fn] of actions) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        if (label === '删除简历')
+            b.className = 'danger';
+        b.onclick = () => { closeRowMenu(); act(fn); };
+        menu.append(b);
+    }
+    document.body.append(menu);
+    rowMenu = menu;
+    rowMenuTrigger = trigger;
+    trigger.setAttribute('aria-expanded', 'true');
+    const r = trigger.getBoundingClientRect();
+    menu.style.left = Math.max(8, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 8)) + 'px';
+    menu.style.top = Math.max(8, Math.min(r.bottom + 4, innerHeight - menu.offsetHeight - 8)) + 'px';
+    menu.firstElementChild.focus();
+}
+function renderList() {
+    closeRowMenu();
+    $('count').textContent = rows.length;
+    const query = $('search').value.trim().toLowerCase();
+    const filtered = rows.filter(r => r.title.toLowerCase().includes(query));
+    const fragment = document.createDocumentFragment();
+    for (const row of filtered) {
+        const item = document.createElement('div');
+        item.className = 'resume-row' + (row.id === current ? ' active' : '');
+        const select = document.createElement('button');
+        select.className = 'resume-select';
+        select.title = row.title;
+        if (row.id === current)
+            select.setAttribute('aria-current', 'true');
+        const icon = document.createElement('span');
+        icon.className = 'resume-icon';
+        icon.append(svg('file'));
+        const info = document.createElement('span');
+        info.className = 'resume-info';
+        const title = document.createElement('strong');
+        title.textContent = row.title;
+        const date = document.createElement('small');
+        date.textContent = timeLabel(row.updated);
+        info.append(title, date);
+        select.append(icon, info);
+        select.onclick = () => { if (row.id !== current)
+            act(() => openResume(row.id)); };
+        const more = document.createElement('button');
+        more.className = 'icon quiet row-menu';
+        more.title = '简历操作';
+        more.setAttribute('aria-label', row.title + '的操作');
+        more.setAttribute('aria-expanded', 'false');
+        more.append(svg('more'));
+        more.onclick = () => showRowMenu(row, more);
+        item.append(select, more);
+        fragment.append(item);
+    }
+    if (!filtered.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = query ? '没有匹配的简历' : '暂无简历，点击 + 新建';
+        fragment.append(empty);
+    }
+    $('list').replaceChildren(fragment);
+}
+async function list() { rows = await api('/api/resumes'); renderList(); return rows; }
+// Save queue and document navigation
+function save() {
+    clearTimeout(saveTimer);
+    if (!dirty || current === null)
+        return saveQueue;
+    const id = current, data = payload(), version = revision;
+    saveQueue = saveQueue.catch(() => { }).then(async () => {
+        // A queued duplicate of an already saved revision does not need a write.
+        if (current === id && revision === version && !dirty)
+            return;
+        await api('/api/resumes/' + id, 'PUT', data);
+        if (current === id && revision === version) {
+            dirty = false;
+            savedStatus();
+        }
+        // The database write has succeeded even if refreshing the list fails.
+        try {
+            await list();
+        }
+        catch (e) {
+            console.warn('Resume list refresh failed', e);
+        }
+    });
+    return saveQueue;
+}
+function setNavigationBusy(value) {
+    navigating = value;
+    editor.readOnly = value;
+    $('title').readOnly = value;
+    for (const id of ['new', 'import', 'save', 'rename', 'theme', 'size'])
+        $(id).disabled = value;
+}
+async function navigate(fn) {
+    if (navigating)
+        return;
+    setNavigationBusy(true);
+    try {
+        await save();
+        await fn();
+    }
+    finally {
+        setNavigationBusy(false);
+    }
+}
+async function load(data) {
+    current = data.id;
+    $('title').value = data.title;
+    editor.value = data.body;
+    const settings = readSetting('document.' + current, {});
+    $('theme').value = ['classic', 'modern'].includes(settings.theme) ? settings.theme : 'classic';
+    $('size').value = ['9', '10.5', '11', '12'].includes(String(settings.size)) ? String(settings.size) : '10.5';
+    dirty = false;
+    revision++;
+    renderVersion++;
+    clearTimeout(renderTimer);
+    editor.scrollTop = editor.scrollLeft = 0;
+    $('paper').scrollTop = 0;
+    clearPdf();
+    clearPrintFallback();
+    $('preview').srcdoc = '';
+    $('html-source').value = '';
+    updateEditor();
+    renderList();
+    savedStatus();
+    // Do not show a PDF from the previously selected resume.
+    switchPreview('a4');
+    await Promise.all([list(), renderPreview()]);
+}
+function openResume(id) { return navigate(async () => load(await api('/api/resumes/' + id))); }
+function createResume(data) { return navigate(async () => { $('search').value = ''; await load(await api('/api/resumes', 'POST', data)); }); }
+function copyResume(id) {
+    return navigate(async () => {
+        const data = await api('/api/resumes/' + id);
+        const created = await api('/api/resumes', 'POST', { title: data.title + ' - 副本', body: data.body });
+        writeSetting('document.' + created.id, readSetting('document.' + id, {}));
+        $('search').value = '';
+        await load(created);
+    });
+}
+function deleteResume(id) {
+    return navigate(async () => {
+        const row = rows.find(r => r.id === id);
+        if (!confirm('确定删除「' + (row?.title || '该简历') + '」？'))
+            return;
+        await api('/api/resumes/' + id, 'DELETE');
+        try {
+            localStorage.removeItem('quickresume.document.' + id);
+        }
+        catch { }
+        const remaining = await list();
+        if (id === current) {
+            current = null;
+            await load(remaining.length ? await api('/api/resumes/' + remaining[0].id) : await api('/api/resumes', 'POST', {}));
+        }
+    });
+}
+function schedulePreview() { clearTimeout(renderTimer); renderVersion++; renderTimer = setTimeout(() => act(renderPreview), 160); }
+function changed() { if (navigating)
+    return; dirty = true; revision++; status('正在编辑 · 尚未保存'); clearTimeout(saveTimer); saveTimer = setTimeout(() => act(save), 500); updateEditor(); markPdfStale(); schedulePreview(); }
+function appearanceChanged() { if (current !== null)
+    writeSetting('document.' + current, { theme: $('theme').value, size: $('size').value }); updateMeta(); markPdfStale(); schedulePreview(); }
+async function renderPreview() {
+    clearTimeout(renderTimer);
+    const version = ++renderVersion;
+    const data = await api('/api/render', 'POST', payload());
+    if (version !== renderVersion)
+        return;
+    $('html-source').value = data.html;
+    $('preview').srcdoc = data.html;
+}
+// Markdown workspace and source preview
+function updateMeta() { $('document-meta').textContent = `A4 · ${$('size').value} pt · ${$('theme').selectedOptions[0]?.textContent || '经典'}模板`; }
+function highlightLine(line, number) {
+    const div = document.createElement('div');
+    div.className = 'line';
+    div.dataset.line = number;
+    if (/^\s*#{1,6}\s/.test(line)) {
+        div.classList.add('heading');
+        div.textContent = line;
+    }
+    else {
+        // Lightweight highlighting, not a second Markdown parser. All content is text nodes.
+        const pattern = /\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|^\s*(?:[-+*]|\d+\.|>)\s|\[[^\]]+\]\([^)]*\)/g;
+        let offset = 0;
+        for (const match of line.matchAll(pattern)) {
+            div.append(document.createTextNode(line.slice(offset, match.index)));
+            const span = document.createElement('span');
+            span.className = match[0].startsWith('**') || match[0].startsWith('__') ? 'strong' : 'syntax';
+            span.textContent = match[0];
+            div.append(span);
+            offset = match.index + match[0].length;
+        }
+        div.append(document.createTextNode(line.slice(offset)));
+    }
+    if (!line.length)
+        div.append(document.createTextNode('\u200b'));
+    return div;
+}
+function syncEditorScroll() { const h = $('highlight'); h.scrollTop = editor.scrollTop; h.scrollLeft = editor.scrollLeft; }
+function fitHighlight() { if (editor.clientWidth)
+    $('highlight').style.width = editor.clientWidth + 'px'; if (editor.clientHeight)
+    $('highlight').style.height = editor.clientHeight + 'px'; syncEditorScroll(); }
+function updateEditor() {
+    const lines = editor.value.split('\n');
+    const fragment = document.createDocumentFragment();
+    lines.forEach((line, i) => fragment.append(highlightLine(line, i + 1)));
+    $('highlight').replaceChildren(fragment);
+    $('stats').textContent = `字数：${Array.from(editor.value.replace(/\s/g, '')).length.toLocaleString()}　行数：${lines.length}`;
+    updateMeta();
+    fitHighlight();
+    requestAnimationFrame(fitHighlight);
+}
+function setEditorMode(mode) {
+    editorMode = mode;
+    $('editor-surface').hidden = mode !== 'md';
+    $('format').hidden = mode !== 'md';
+    $('html-source').hidden = mode !== 'html';
+    $('wrap').disabled = mode !== 'md';
+    for (const [id, active] of [['tab-md', mode === 'md'], ['tab-html', mode === 'html']]) {
+        $(id).classList.toggle('active', active);
+        $(id).setAttribute('aria-pressed', String(active));
+    }
+    if (mode === 'md')
+        requestAnimationFrame(fitHighlight);
+    else
+        act(renderPreview);
+}
+function setWrap(value) { $('wrap').checked = value; editor.wrap = value ? 'soft' : 'off'; $('editor-surface').classList.toggle('no-wrap', !value); writeSetting('wrap', value); requestAnimationFrame(fitHighlight); }
+function editFormat(kind) {
+    if (navigating || editorMode !== 'md')
+        return;
+    editor.focus();
+    if (kind === 'undo' || kind === 'redo') {
+        document.execCommand(kind);
+        return;
+    }
+    let a = editor.selectionStart, b = editor.selectionEnd;
+    const old = editor.value;
+    let replacement, selectionStart, selectionEnd;
+    const prefixes = { h1: '# ', h2: '## ', h3: '### ', ul: '- ', ol: '1. ', quote: '> ' };
+    if (kind in prefixes) {
+        const selectionEnd = b > a && old[b - 1] === '\n' ? b - 1 : b;
+        a = a === 0 ? 0 : old.lastIndexOf('\n', a - 1) + 1;
+        let end = old.indexOf('\n', selectionEnd);
+        b = end === -1 ? old.length : end;
+        const lines = old.slice(a, b).split('\n');
+        replacement = lines.map((line, i) => { const cleaned = line.replace(/^\s*(?:#{1,6}|[-+*]|\d+\.|>)\s+/, ''); return (kind === 'ol' ? `${i + 1}. ` : prefixes[kind]) + cleaned; }).join('\n');
+        selectionStart = a;
+        selectionEnd = a + replacement.length;
+    }
+    else {
+        const selected = old.slice(a, b);
+        const wrappers = { bold: ['**', '**', '粗体文字'], italic: ['*', '*', '斜体文字'], code: ['`', '`', 'code'], link: ['[', '](https://example.com)', '链接文字'] };
+        const [left, right, placeholder] = wrappers[kind] || [];
+        if (!left)
+            return;
+        const text = selected || placeholder;
+        replacement = left + text + right;
+        selectionStart = a + left.length;
+        selectionEnd = selectionStart + text.length;
+    }
+    editor.setSelectionRange(a, b);
+    const before = editor.value;
+    // Chromium preserves native undo history for insertText. Fallback for other browsers.
+    if (!document.execCommand('insertText', false, replacement)) {
+        editor.setRangeText(replacement, a, b, 'select');
+        if (editor.value !== before)
+            changed();
+    }
+    editor.setSelectionRange(selectionStart, selectionEnd);
+}
+// Resizable workspace and A4 scaling
+function applySplit(value) {
+    split = Math.max(25, Math.min(75, Number(value) || 46));
+    workspace.style.setProperty('--editor-fraction', split / 100);
+    $('splitter').setAttribute('aria-valuenow', String(Math.round(split)));
+    writeSetting('split', split);
+    requestAnimationFrame(() => { fitPaper(); fitHighlight(); });
+}
+function setLayout(mode) { workspace.dataset.mode = mode; $('focus-preview').setAttribute('aria-pressed', String(mode === 'preview')); $('layout').setAttribute('aria-pressed', String(mode === 'edit')); requestAnimationFrame(() => { fitPaper(); fitHighlight(); }); }
+function toggleLayout(mode) { setLayout(workspace.dataset.mode === mode ? 'split' : mode); }
+function fitPaper() {
+    const paper = $('paper');
+    if (!paper.clientWidth || paper.hidden)
+        return;
+    const style = getComputedStyle(paper);
+    const available = paper.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    const factor = zoom === null ? Math.min(1, Math.max(.1, available / A4_WIDTH)) : zoom;
+    $('preview').style.height = sheetHeight + 'px';
+    $('preview').style.transform = `scale(${factor})`;
+    $('paper-sheet').style.width = A4_WIDTH * factor + 'px';
+    $('paper-sheet').style.height = sheetHeight * factor + 'px';
+    $('zoom-fit').textContent = Math.round(factor * 100) + '%';
+}
+function measureSheet() {
+    try {
+        const doc = $('preview').contentDocument;
+        if (!doc?.body)
+            return;
+        const body = doc.body;
+        const style = doc.defaultView.getComputedStyle(body);
+        const main = body.querySelector('.resume');
+        const contentHeight = (main?.getBoundingClientRect().bottom || body.scrollHeight) + parseFloat(style.paddingBottom || '0');
+        sheetHeight = Math.max(A4_HEIGHT, Math.ceil(contentHeight));
+        fitPaper();
+    }
+    catch {
+        sheetHeight = A4_HEIGHT;
+        fitPaper();
+    }
+}
+$('preview').addEventListener('load', () => {
+    frameObserver?.disconnect();
+    try {
+        const doc = $('preview').contentDocument;
+        if (doc?.body) {
+            frameObserver = new ResizeObserver(measureSheet);
+            frameObserver.observe(doc.body);
+            const main = doc.querySelector('.resume');
+            if (main)
+                frameObserver.observe(main);
+            doc.addEventListener('click', e => { if (e.target.closest('a'))
+                e.preventDefault(); });
+            doc.fonts?.ready.then(measureSheet);
+        }
+    }
+    catch { }
+    measureSheet();
+});
+function zoomBy(delta) { const currentZoom = zoom === null ? Number($('zoom-fit').textContent.replace('%', '')) / 100 : zoom; zoom = Math.max(.25, Math.min(1.5, Math.round((currentZoom + delta) * 100) / 100)); fitPaper(); }
+// On-demand PDF preview and export
+function clearPdf() { pdfVersion++; if (pdfUrl)
+    URL.revokeObjectURL(pdfUrl); pdfUrl = ''; pdfKey = ''; pdfTask = null; pdfTaskKey = ''; $('pdf-frame').removeAttribute('src'); $('open-pdf').hidden = true; $('pdf-status').textContent = '点击刷新生成实际 PDF'; $('refresh-pdf').disabled = false; }
+function markPdfStale() { if (pdfKey && pdfKey !== pdfFingerprint(payload()))
+    $('pdf-status').textContent = '内容或样式已更新，请刷新 PDF'; }
+function switchPreview(mode) {
+    $('paper').hidden = mode !== 'a4';
+    $('pdf-pane').hidden = mode !== 'pdf';
+    $('zoom-controls').hidden = mode === 'pdf';
+    for (const [id, active] of [['tab-a4', mode === 'a4'], ['tab-pdf', mode === 'pdf']]) {
+        $(id).classList.toggle('active', active);
+        $(id).setAttribute('aria-pressed', String(active));
+    }
+    $('preview-footer').textContent = mode === 'a4' ? '实时 HTML · A4 宽度 · 实际分页请切换 PDF 预览' : '实际 PDF · 页数、缩放和分页由浏览器 PDF 阅读器显示';
+    if (mode === 'a4')
+        requestAnimationFrame(fitPaper);
+    else
+        act(() => refreshPdf(false));
+}
+async function fetchExport(kind, data) {
+    const response = await fetch('/api/export/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    if (!response.ok) {
+        let error;
+        try {
+            error = await response.json();
+        }
+        catch {
+            error = { message: `HTTP ${response.status}` };
+        }
+        const e = new Error(error.message || `HTTP ${response.status}`);
+        e.code = error.code;
+        throw e;
+    }
+    return response.blob();
+}
+async function refreshPdf(force = false) {
+    const data = payload(), key = pdfFingerprint(data);
+    if (!force && pdfUrl && pdfKey === key) {
+        $('pdf-status').textContent = 'PDF 已就绪';
+        return;
+    }
+    if (pdfTask && pdfTaskKey === key)
+        return pdfTask;
+    // A new request supersedes any older preview request.
+    const token = ++pdfVersion;
+    $('pdf-status').textContent = '正在生成 PDF…';
+    $('refresh-pdf').disabled = true;
+    const task = (async () => {
+        try {
+            const blob = await fetchExport('pdf', data);
+            if (token !== pdfVersion)
+                return;
+            const url = URL.createObjectURL(blob);
+            if (pdfUrl)
+                URL.revokeObjectURL(pdfUrl);
+            pdfUrl = url;
+            pdfKey = key;
+            $('pdf-frame').src = url;
+            $('open-pdf').href = url;
+            $('open-pdf').hidden = false;
+            $('pdf-status').textContent = key === pdfFingerprint(payload()) ? 'PDF 已就绪' : '内容已更新，请刷新 PDF';
+        }
+        catch (e) {
+            if (token === pdfVersion) {
+                $('pdf-status').textContent = e.code === 'BROWSER_UNAVAILABLE' ? '未找到本地兼容浏览器，请使用导出 PDF 的打印降级' : 'PDF 预览失败：' + e.message;
+            }
+        }
+        finally {
+            if (token === pdfVersion) {
+                pdfTask = null;
+                pdfTaskKey = '';
+                $('refresh-pdf').disabled = false;
+            }
+        }
+    })();
+    pdfTask = task;
+    pdfTaskKey = key;
+    return task;
+}
+function clearPrintFallback() {
+    if (fallbackUrl)
+        URL.revokeObjectURL(fallbackUrl);
+    fallbackUrl = '';
+    $('print-fallback').hidden = true;
+    $('print-fallback').removeAttribute('href');
+}
+async function offerPrint(data) {
+    const result = await api('/api/render', 'POST', data);
+    // This link has its own state so an autosave cannot remove the print fallback.
+    clearPrintFallback();
+    status('未找到本地兼容浏览器');
+    fallbackUrl = URL.createObjectURL(new Blob([result.html], { type: 'text/html;charset=utf-8' }));
+    $('print-fallback').href = fallbackUrl;
+    $('print-fallback').hidden = false;
+}
+async function exportResume(kind) {
+    if (exporting)
+        return;
+    exporting = true;
+    clearPrintFallback();
+    $('pdf').disabled = true;
+    const data = payload(), sourceId = current;
+    status('正在导出…');
+    try {
+        const blob = await fetchExport(kind, data);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = (data.title || 'resume') + '.' + kind;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        status(dirty ? '尚未保存 · 导出完成' : '导出完成', dirty ? '' : 'saved');
+    }
+    catch (e) {
+        if (kind === 'pdf' && e.code === 'BROWSER_UNAVAILABLE' && current === sourceId)
+            await offerPrint(data);
+        else
+            throw e;
+    }
+    finally {
+        exporting = false;
+        $('pdf').disabled = false;
+    }
+}
+// Event bindings
+function closeExportMenu() { $('export-options').hidden = true; $('export-menu').setAttribute('aria-expanded', 'false'); }
+$('title').oninput = changed;
+editor.oninput = changed;
+editor.onscroll = syncEditorScroll;
+editor.addEventListener('compositionstart', () => $('editor-surface').classList.add('composing'));
+editor.addEventListener('compositionend', () => { $('editor-surface').classList.remove('composing'); updateEditor(); });
+$('theme').onchange = appearanceChanged;
+$('size').onchange = appearanceChanged;
+$('save').onclick = () => act(save);
+$('rename').onclick = () => { $('title').focus(); $('title').select(); };
+$('new').onclick = () => act(() => createResume({ title: '新简历' }));
+$('search').oninput = renderList;
+$('import').onclick = () => $('file').click();
+$('file').onchange = () => act(async () => { const f = $('file').files[0]; $('file').value = ''; if (f)
+    await createResume({ title: f.name.replace(/\.[^.]+$/, ''), body: await f.text() }); });
+$('format').addEventListener('mousedown', e => { if (e.target.closest('button'))
+    e.preventDefault(); });
+$('format').addEventListener('click', e => { const b = e.target.closest('[data-format]'); if (b)
+    editFormat(b.dataset.format); });
+$('tab-md').onclick = () => setEditorMode('md');
+$('tab-html').onclick = () => setEditorMode('html');
+$('wrap').onchange = () => setWrap($('wrap').checked);
+$('tab-a4').onclick = () => switchPreview('a4');
+$('tab-pdf').onclick = () => switchPreview('pdf');
+$('refresh-pdf').onclick = () => act(() => refreshPdf(true));
+$('focus-editor').onclick = () => toggleLayout('edit');
+$('layout').onclick = () => toggleLayout('edit');
+$('focus-preview').onclick = () => toggleLayout('preview');
+$('focus-paper').onclick = () => toggleLayout('preview');
+$('zoom-out').onclick = () => zoomBy(-.1);
+$('zoom-in').onclick = () => zoomBy(.1);
+$('zoom-fit').onclick = () => { zoom = null; fitPaper(); };
+$('export-menu').onclick = () => { const opening = $('export-options').hidden; $('export-options').hidden = !opening; $('export-menu').setAttribute('aria-expanded', String(opening)); };
+for (const kind of ['pdf', 'html', 'md'])
+    $(kind).onclick = () => { closeExportMenu(); act(() => exportResume(kind)); };
+const divider = $('splitter');
+divider.addEventListener('pointerdown', e => { if (e.button !== 0)
+    return; divider.setPointerCapture(e.pointerId); workspace.classList.add('dragging'); });
+divider.addEventListener('pointermove', e => { if (!divider.hasPointerCapture(e.pointerId))
+    return; const bounds = workspace.getBoundingClientRect(); const side = workspace.querySelector('.library').offsetWidth; applySplit((e.clientX - bounds.left - side) / (bounds.width - side - 7) * 100); });
+divider.addEventListener('lostpointercapture', () => workspace.classList.remove('dragging'));
+divider.addEventListener('keydown', e => { if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+    e.preventDefault();
+    applySplit(split + (e.key === 'ArrowLeft' ? -3 : 3));
+} });
+document.addEventListener('click', e => { if (!e.target.closest('.export-group'))
+    closeExportMenu(); if (rowMenu && !rowMenu.contains(e.target) && !rowMenuTrigger?.contains(e.target))
+    closeRowMenu(); });
+$('list').addEventListener('scroll', () => closeRowMenu());
+document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    act(save);
+} if (e.key === 'Escape') {
+    closeRowMenu(true);
+    closeExportMenu();
+} });
+window.addEventListener('beforeunload', e => { if (dirty) {
+    e.preventDefault();
+    e.returnValue = '';
+} });
+window.addEventListener('pagehide', e => { if (!e.persisted) {
+    if (pdfUrl)
+        URL.revokeObjectURL(pdfUrl);
+    if (fallbackUrl)
+        URL.revokeObjectURL(fallbackUrl);
+} });
+window.addEventListener('resize', () => closeRowMenu());
+new ResizeObserver(fitPaper).observe($('paper'));
+new ResizeObserver(fitHighlight).observe($('editor-surface'));
+applySplit(readSetting('split', 46));
+setWrap(readSetting('wrap', true));
+updateEditor();
+act(async () => { const initial = await list(); if (initial.length)
+    await openResume(initial[0].id);
+else
+    await createResume({}); });

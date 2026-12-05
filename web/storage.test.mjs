@@ -28,3 +28,32 @@ test('RoleMI naming and duplicate imports',async()=>{
   assert.equal((await q.api('/api/resumes/'+a.resumeId,'GET')).body,p.markdown);
   await assert.rejects(()=>q.importResume({...p,timestamp:'invalid'}));
 });
+
+// CSS is generated from the same document for screen and print. A minimal DOM
+// fixture is sufficient for these tests; actual pagination uses Chromium.
+function renderFixture(data={}) {
+  const css=readFileSync(new URL('../static/resume.css',import.meta.url),'utf8');
+  const element=tag=>({childNodes:[], className:'', append(...nodes){this.childNodes.push(...nodes);}, get outerHTML(){return `<${tag} class="${this.className}"></${tag}>`;}});
+  const ctx=vm.createContext({QR_RESUME_CSS:css,document:{createElement:element},marked:{parse:()=>''},DOMPurify:{sanitize:()=>({childNodes:[]})}});
+  vm.runInContext(source+'\nglobalThis.q=QuickResumeWeb;',ctx);
+  return ctx.q.render({body:'',...data});
+}
+test('web documents contain one unnamed A4 page rule and matching screen margins',()=>{
+  for(const [theme,margin,width] of [['minimal','14mm 16mm 14mm 16mm',178],['business','11mm 14mm 11mm 14mm',182]]) {
+    const html=renderFixture({theme});
+    assert.equal((html.match(/@page\b/g)||[]).length,1);
+    assert.match(html,new RegExp(`@page\\{size:A4;margin:${margin}\\}`));
+    assert.doesNotMatch(html,/\bpage:\s*business/);
+    assert.ok(html.includes(`max-width:${width}mm`));
+    assert.ok(html.includes(`@media screen{body,body.business{padding:${margin}}}`));
+  }
+});
+test('custom margins and print cleanup follow the typography overrides',()=>{
+  const html=renderFixture({theme:'business',typography:{margin_top:7,margin_right:13,margin_bottom:19,margin_left:23,list_gap:16,paragraph_gap:24}});
+  assert.ok(html.includes('@page{size:A4;margin:7mm 13mm 19mm 23mm}'));
+  assert.ok(html.includes('max-width:174mm'));
+  assert.ok(html.includes('@media screen{body,body.business{padding:7mm 13mm 19mm 23mm}}'));
+  assert.ok(html.indexOf('body li{margin-block:8pt}')<html.indexOf('@media print{'));
+  assert.match(html,/@media print\{[\s\S]*min-height:0[\s\S]*overflow:visible[\s\S]*margin-bottom:0/);
+  assert.doesNotMatch(html,/@page business/);
+});

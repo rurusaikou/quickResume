@@ -52,9 +52,34 @@ const QuickResumeWeb = (() => {
     if(section.childNodes.length)main.append(section);
     return main.outerHTML;
   }
+  const number=(v,min,max)=>typeof v!=='boolean'&&v!==null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=min&&Number(v)<=max?Number(v):null;
+  function resolvePageSettings(theme,t){
+    const defaults=theme==='business'?[11,14,11,14]:[14,16,14,16];
+    const margins=['top','right','bottom','left'].map((side,i)=>number(t['margin_'+side],5,35)??defaults[i]);
+    return {margin:margins.map(v=>v+'mm').join(' '),contentWidth:210-margins[1]-margins[3]};
+  }
+  function documentPageCSS(theme,t,typographyRules){
+    const {margin,contentWidth}=resolvePageSettings(theme,t);
+    // Each generated document uses one theme. Keep only one unnamed page rule;
+    // leave the shared stylesheet unchanged for the legacy Flask renderer.
+    const base=QR_RESUME_CSS.replace(/@page(?:\s+business)?\s*\{[^{}]*\}/g,'')
+      .replace(/\bpage:\s*business\s*;/g,'');
+    return base+`\n@page{size:A4;margin:${margin}}\nbody .resume,body.business .resume{max-width:${contentWidth}mm}\n@media screen{body,body.business{padding:${margin}}}
+${typographyRules}
+@media print{
+  html,body{height:auto;min-height:0;max-height:none;margin:0;padding:0;overflow:visible}
+  .resume{height:auto;min-height:0;max-height:none;margin-block:0;overflow:visible}
+  /* Remove only the trailing margin of the final content chain, not spacing
+     between sections or list entries. Never hide or clip printable content. */
+  .resume > :last-child,
+  .resume > :last-child > :last-child,
+  .resume > :last-child > :is(ul,ol):last-child > li:last-child,
+  .resume > :last-child > :is(ul,ol):last-child > li:last-child > :last-child,
+  .resume > .resume-header:last-child > .identity:last-child > :last-child{margin-bottom:0}
+}`;
+  }
   function render(data){
     const theme=themeOf(data.theme), t=data.typography||{}, rules=[];
-    const number=(v,min,max)=>typeof v!=='boolean'&&v!==null&&v!==''&&Number.isFinite(Number(v))&&Number(v)>=min&&Number(v)<=max?Number(v):null;
     const size=number(data.size,8,16)??10.5;
     const font=['font_latin','font_cjk'].map(k=>t[k]).filter(v=>typeof v==='string'&&v.length<=100&&/^[\p{L}\p{N}_ .&()+-]+$/u.test(v));
     if(font.length)rules.push(`body{font-family:${font.map(v=>'"'+v+'"').join(',')},'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Hiragino Sans GB','Microsoft YaHei','Noto Sans CJK JP','Yu Gothic',sans-serif}`);
@@ -63,10 +88,10 @@ const QuickResumeWeb = (() => {
       const v=number(t[k],min,max);if(v!==null)rules.push(`${s}{${p}:${v*scale}${unit}}`);
     }
     for(const [k,s,p] of [['theme_color','body h1,body.business .identity h1,body h2,body.business h2,body.business .entry-date','color'],['text_color','body,body.minimal .identity p','color'],['rule_color','body h2,body.business h2','border-color']])if(typeof t[k]==='string'&&/^#[0-9a-f]{6}$/i.test(t[k])){rules.push(`${s}{${p}:${t[k]}}`);if(k==='theme_color'&&theme==='business')rules.push(`body.business .resume::before{background:${t[k]}}`);}
-    const defaults=theme==='business'?[11,14,11,14]:[14,16,14,16];const margins=['top','right','bottom','left'].map((side,i)=>number(t['margin_'+side],5,35)??defaults[i]);
-    const m=margins.map(v=>v+'mm').join(' ');
-    rules.push(`@page{margin:${m}} @page business{margin:${m}} body .resume,body.business .resume{max-width:${210-margins[1]-margins[3]}mm} @media screen{body,body.business{padding:${m}}}`);
-    return '<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>Resume</title><style>'+QR_RESUME_CSS+':root{--font-size:'+size+'pt;}'+rules.join('\n')+'</style></head><body class="'+theme+'">'+layout(data.body,data.photo)+'</body></html>';
+    // Typography overrides follow the base stylesheet, while the final print
+    // cleanup follows the overrides so a custom gap cannot restore end spacing.
+    const css=documentPageCSS(theme,t,':root{--font-size:'+size+'pt;}\n'+rules.join('\n'));
+    return '<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>Resume</title><style>'+css+'</style></head><body class="'+theme+'">'+layout(data.body,data.photo)+'</body></html>';
   }
   async function api(url,method,data={}){
     if(url==='/api/render'&&method==='POST')return {html:render(data)};

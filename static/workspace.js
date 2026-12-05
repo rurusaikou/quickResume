@@ -10,12 +10,12 @@ let navigating = false, exporting = false, editorMode = 'md';
 let zoom = null, sheetHeight = A4_HEIGHT, split = 46, frameObserver;
 let pdfUrl = '', pdfKey = '', pdfTask = null, pdfTaskKey = '', pdfVersion = 0;
 let fallbackUrl = '', rowMenu = null, rowMenuTrigger = null;
-let photoData = '';
+let photoData = '', typography = {}, bodySize = 10.5, typographyPreviousLayout = null;
 const themeAliases = { classic: 'minimal', modern: 'business', 'modern-dual': 'minimal' };
 const themeNames = { minimal: '极简专业', business: '商务蓝' };
 function normalizeTheme(value) { const theme = themeAliases[value] || value; return Object.hasOwn(themeNames, theme) ? theme : 'minimal'; }
-const payload = () => ({ title: $('title').value, body: editor.value, theme: $('theme').value, size: Number($('size').value), photo: photoData });
-const pdfFingerprint = d => JSON.stringify([d.body, d.theme, d.size, d.photo]);
+const payload = () => ({ title: $('title').value, body: editor.value, theme: $('theme').value, size: bodySize, photo: photoData, typography: { ...typography } });
+const pdfFingerprint = d => JSON.stringify([d.body, d.theme, d.size, d.photo, d.typography]);
 // Local preferences and API helpers
 function readSetting(key, fallback) { try {
     return JSON.parse(localStorage.getItem('quickresume.' + key)) ?? fallback;
@@ -141,7 +141,7 @@ function save() {
     clearTimeout(saveTimer);
     if (!dirty || current === null)
         return saveQueue;
-    const id = current, { photo, ...data } = payload(), version = revision;
+    const id = current, { photo, typography, ...data } = payload(), version = revision;
     saveQueue = saveQueue.catch(() => { }).then(async () => {
         // A queued duplicate of an already saved revision does not need a write.
         if (current === id && revision === version && !dirty)
@@ -165,7 +165,7 @@ function setNavigationBusy(value) {
     navigating = value;
     editor.readOnly = value;
     $('title').readOnly = value;
-    for (const id of ['new', 'import', 'save', 'rename', 'theme-picker', 'size'])
+    for (const id of ['new', 'import', 'save', 'rename', 'theme-picker', 'typography-toggle', 'size'])
         $(id).disabled = value;
 }
 async function navigate(fn) {
@@ -189,7 +189,9 @@ async function load(data) {
     photoData = typeof settings.photo === 'string' && settings.photo.startsWith('data:image/jpeg;base64,') && settings.photo.length <= 250000 ? settings.photo : '';
     updateTemplateUI();
     $('photo-status').textContent = '';
-    $('size').value = ['9', '10.5', '11', '12'].includes(String(settings.size)) ? String(settings.size) : '10.5';
+    bodySize = normalizeBodySize(settings.size);
+    typography = sanitizeTypography(settings.typography);
+    syncTypographyInputs();
     dirty = false;
     revision++;
     renderVersion++;
@@ -238,11 +240,93 @@ function deleteResume(id) {
 function schedulePreview() { clearTimeout(renderTimer); renderVersion++; renderTimer = setTimeout(() => act(renderPreview), 160); }
 function changed() { if (navigating)
     return; dirty = true; revision++; status('正在编辑 · 尚未保存'); clearTimeout(saveTimer); saveTimer = setTimeout(() => act(save), 500); updateEditor(); markPdfStale(); schedulePreview(); }
-function appearanceSettings() { return { theme: $('theme').value, size: $('size').value, photo: photoData }; }
+function appearanceSettings() { return { theme: $('theme').value, size: bodySize, photo: photoData, typography: { ...typography } }; }
 function appearanceChanged() {
     if (current !== null && !writeSetting('document.' + current, appearanceSettings()))
         status('本地存储空间不足，当前样式可能无法记忆', 'error');
-    updateTemplateUI(); updateMeta(); markPdfStale(); schedulePreview();
+    updateTemplateUI(); updateTypographyDefaults(); updateMeta(); markPdfStale(); schedulePreview();
+}
+// Typography overrides are optional. Empty fields inherit the current template.
+function normalizeBodySize(value) {
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 8 && n <= 16 ? n : 10.5;
+}
+function typographyValue(field, value) {
+    if (value === '' || value == null) return undefined;
+    if (field.type === 'number') {
+        const n = Number(value);
+        return Number.isFinite(n) && n >= Number(field.min) && n <= Number(field.max) ? n : undefined;
+    }
+    if (typeof value !== 'string') return undefined;
+    const text = value.trim();
+    if (field.dataset.typography.startsWith('font_'))
+        return text.length <= 100 && /^[\p{L}\p{N}_ .&()+-]+$/u.test(text) ? text : undefined;
+    return /^#[0-9a-f]{6}$/i.test(text) ? text : undefined;
+}
+function sanitizeTypography(raw) {
+    const result = {};
+    for (const field of $('typography-fields').querySelectorAll('[data-typography]')) {
+        const key = field.dataset.typography, value = typographyValue(field, raw?.[key]);
+        if (value !== undefined) result[key] = value;
+    }
+    return result;
+}
+function typographyDefaults() {
+    const business = $('theme').value === 'business', size = bodySize;
+    const round = n => Number(n.toFixed(2));
+    return { name_size: round(size * (business ? 1.6 : 1.95)), h2_size: round(size * 1.22),
+        h3_size: round(size * 1.03), h4_size: size, line_height: business ? 1.43 : 1.45,
+        paragraph_gap: round(size * .4), section_gap: round(size * .85), list_gap: round(size * .2),
+        margin_top: business ? 11 : 14, margin_bottom: business ? 11 : 14,
+        margin_left: business ? 14 : 16, margin_right: business ? 14 : 16,
+        theme_color: business ? '#17457f' : '#161616', text_color: '#222222', rule_color: business ? '#798a9e' : '#333333' };
+}
+function updateTypographyDefaults() {
+    const defaults = typographyDefaults();
+    for (const field of $('typography-fields').querySelectorAll('[data-typography]')) {
+        const key = field.dataset.typography;
+        if (key in defaults) field.placeholder = String(defaults[key]);
+        const picker = $('typography-fields').querySelector(`[data-color-for="${key}"]`);
+        if (picker) picker.value = typography[key] || defaults[key];
+    }
+}
+function syncTypographyInputs() {
+    $('size').value = bodySize;
+    for (const field of $('typography-fields').querySelectorAll('[data-typography]')) {
+        field.setCustomValidity(''); field.value = typography[field.dataset.typography] ?? '';
+    }
+    updateTypographyDefaults();
+}
+function acceptTypographyField(field) {
+    if (navigating || current === null) return;
+    const key = field.dataset.typography, value = typographyValue(field, field.value);
+    field.setCustomValidity('');
+    if (field.value.trim() && (value === undefined || !field.validity.valid)) {
+        field.setCustomValidity('请输入有效的字体名、数值或 #RRGGBB 颜色'); return;
+    }
+    if (!field.validity.valid) return;
+    if (value === undefined) delete typography[key]; else typography[key] = value;
+    appearanceChanged();
+}
+function openTypography() {
+    if (navigating || current === null) return;
+    typographyPreviousLayout = null;
+    if (workspace.dataset.mode === 'split' && workspace.querySelector('.preview-panel').clientWidth < 800) {
+        typographyPreviousLayout = 'split'; setLayout('preview');
+    }
+    switchPreview('a4'); syncTypographyInputs();
+    $('typography-panel').hidden = false;
+    $('typography-toggle').setAttribute('aria-expanded', 'true');
+    requestAnimationFrame(fitPaper);
+}
+function closeTypography(restore = true) {
+    syncTypographyInputs();
+    $('typography-panel').hidden = true;
+    $('typography-toggle').setAttribute('aria-expanded', 'false');
+    const previous = typographyPreviousLayout; typographyPreviousLayout = null;
+    if (restore && previous && workspace.dataset.mode === 'preview') setLayout(previous);
+    if (restore) $('typography-toggle').focus();
+    requestAnimationFrame(fitPaper);
 }
 function updateTemplateUI() {
     const theme = normalizeTheme($('theme').value);
@@ -296,7 +380,7 @@ async function renderPreview() {
     $('preview').srcdoc = data.html;
 }
 // Markdown workspace and source preview
-function updateMeta() { $('document-meta').textContent = `A4 · ${$('size').value} pt · ${$('theme').selectedOptions[0]?.textContent || '极简专业'}模板`; }
+function updateMeta() { $('document-meta').textContent = `A4 · ${bodySize} pt · ${$('theme').selectedOptions[0]?.textContent || '极简专业'}模板`; }
 function highlightLine(line, number) {
     const div = document.createElement('div');
     div.className = 'line';
@@ -469,6 +553,7 @@ function applySplit(value) {
     requestAnimationFrame(() => { fitPaper(); fitHighlight(); });
 }
 function setLayout(mode) {
+    if (mode === 'edit' && !$('typography-panel').hidden) closeTypography(false);
     workspace.dataset.mode = mode;
     for (const [id, target, label] of [['focus-editor', 'edit', '编辑区'], ['focus-paper', 'preview', '预览区']]) {
         const button = $(id), active = mode === target;
@@ -691,7 +776,44 @@ $('photo-remove').onclick = () => {
     try { changePhoto(''); $('photo-status').textContent = '已移除照片'; }
     catch (e) { $('photo-status').textContent = e.message; }
 };
-$('size').onchange = appearanceChanged;
+$('size').addEventListener('input', () => {
+    const field = $('size');
+    if (!field.validity.valid || !field.value) return;
+    bodySize = normalizeBodySize(field.value); appearanceChanged();
+});
+$('size').addEventListener('blur', () => { $('size').value = bodySize; });
+$('local-fonts').onclick = async () => {
+    const button = $('local-fonts'), message = $('local-fonts-status');
+    if (typeof window.queryLocalFonts !== 'function') {
+        message.textContent = '当前浏览器不支持读取字体列表，请直接输入字体名称。'; return;
+    }
+    button.disabled = true;
+    try {
+        const fonts = await window.queryLocalFonts();
+        const names = [...new Set(fonts.map(font => font.family).filter(name =>
+            typeof name === 'string' && name.length <= 100 && /^[\p{L}\p{N}_ .&()+-]+$/u.test(name)))].sort((a,b) => a.localeCompare(b));
+        const list = $('font-suggestions');
+        list.replaceChildren(...names.map(name => { const option = document.createElement('option'); option.value = name; return option; }));
+        message.textContent = `已读取 ${names.length} 个本机字体家族，可输入名称搜索。`;
+    } catch {
+        message.textContent = '未获得字体读取权限，可继续手动输入字体名称。';
+    } finally { button.disabled = false; }
+};
+$('typography-toggle').onclick = () => $('typography-panel').hidden ? openTypography() : closeTypography();
+$('typography-close').onclick = $('typography-done').onclick = () => closeTypography();
+$('typography-reset').onclick = () => {
+    typography = {}; bodySize = 10.5; syncTypographyInputs(); appearanceChanged();
+};
+$('typography-fields').addEventListener('input', e => {
+    const field = e.target;
+    if (field.dataset.colorFor) {
+        const text = $('type-' + field.dataset.colorFor); text.value = field.value;
+        acceptTypographyField(text);
+    } else if (field.dataset.typography) acceptTypographyField(field);
+});
+$('typography-fields').addEventListener('focusout', e => {
+    if (e.target.dataset.typography && !e.target.validity.valid) syncTypographyInputs();
+});
 $('save').onclick = () => act(save);
 $('rename').onclick = () => { $('title').focus(); $('title').select(); };
 $('new').onclick = () => act(() => createResume({ title: '新简历' }));
@@ -749,6 +871,7 @@ document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.ke
     act(save);
 } if (e.key === 'Escape') {
     if ($('template-dialog').open) return;
+    if (!$('typography-panel').hidden) { closeTypography(); return; }
     const menuOpen = Boolean(rowMenu) || !$('export-options').hidden;
     closeRowMenu(true);
     closeExportMenu();

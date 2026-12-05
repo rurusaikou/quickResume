@@ -27,7 +27,7 @@
     <div class="status-area"><div id="status" role="status" aria-live="polite" class="status"></div><a id="print-fallback" target="_blank" rel="noopener" hidden>打开简历打印页面</a></div>
     <div class="top-actions">
       <button id="save" class="secondary" title="保存 (Ctrl/⌘+S)">保存</button>
-      <div class="export-group"><button id="export-download" class="primary">导出 PDF</button><button id="export-menu" class="primary export-arrow" aria-label="选择导出格式" aria-expanded="false">⌄</button><div id="export-options" class="menu" hidden><button data-export="pdf" aria-pressed="true">PDF (.pdf)</button><button data-export="html" aria-pressed="false">HTML (.html)</button><button data-export="md" aria-pressed="false">Markdown (.md)</button></div></div>
+      <div class="export-group"><button id="export-download" class="primary">导出 PDF</button><button id="export-menu" class="primary export-arrow" aria-label="选择导出格式" aria-expanded="false"><span class="dropdown-chevron" aria-hidden="true"></span></button><div id="export-options" class="menu" hidden><button data-export="pdf" aria-pressed="true">PDF (.pdf)</button><button data-export="html" aria-pressed="false">HTML (.html)</button><button data-export="md" aria-pressed="false">Markdown (.md)</button></div></div>
     </div>
   </header>
   <main id="workspace" class="workspace" data-mode="split">
@@ -48,9 +48,48 @@
     </section>
     <div id="splitter" class="splitter" role="separator" aria-label="调整编辑和预览宽度" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="46" tabindex="0"></div>
     <section class="preview-panel" aria-label="简历预览">
-      <div class="bar preview-bar"><div class="tabs"><button id="tab-a4" class="tab active" aria-pressed="true">A4 预览</button><button id="tab-pdf" class="tab" aria-pressed="false">PDF 预览</button></div><div class="bar-actions preview-options"><button id="theme-picker" class="secondary theme-picker" title="选择简历模板和证件照" aria-haspopup="dialog"><span id="theme-label">极简专业</span> ⌄</button><select id="theme" aria-label="当前模板" hidden><option value="minimal">极简专业</option><option value="business">商务蓝</option></select><label class="size-label">字号 <select id="size" aria-label="字号"><option>9</option><option selected>10.5</option><option>11</option><option>12</option></select></label><div id="zoom-controls" class="zoom"><button id="zoom-out" title="缩小" aria-label="缩小">−</button><button id="zoom-fit" title="适应宽度">适应</button><button id="zoom-in" title="放大" aria-label="放大">＋</button></div><button id="focus-paper" class="icon quiet" title="最大化预览" aria-label="最大化预览"><svg><use href="#i-expand"/></svg></button></div></div>
+      <div class="bar preview-bar"><div class="tabs"><button id="tab-a4" class="tab active" aria-pressed="true">A4 预览</button><button id="tab-pdf" class="tab" aria-pressed="false">PDF 预览</button></div><div class="bar-actions preview-options"><button id="theme-picker" class="secondary theme-picker" title="选择简历模板和证件照" aria-haspopup="dialog"><span id="theme-label">极简专业</span><span class="dropdown-chevron" aria-hidden="true"></span></button><select id="theme" aria-label="当前模板" hidden><option value="minimal">极简专业</option><option value="business">商务蓝</option></select><button id="typography-toggle" class="secondary typography-toggle" aria-controls="typography-panel" aria-expanded="false"><span aria-hidden="true">⚙</span> 排版设置</button><div id="zoom-controls" class="zoom"><button id="zoom-out" title="缩小" aria-label="缩小">−</button><button id="zoom-fit" title="适应宽度">适应</button><button id="zoom-in" title="放大" aria-label="放大">＋</button></div><button id="focus-paper" class="icon quiet" title="最大化预览" aria-label="最大化预览"><svg><use href="#i-expand"/></svg></button></div></div>
+      <div class="preview-content">
       <div id="paper" class="paper"><div id="paper-sheet" class="paper-sheet"><iframe id="preview" sandbox="allow-same-origin" title="A4 宽度实时预览"></iframe></div></div>
       <div id="pdf-pane" class="pdf-pane" hidden><div class="pdf-message"><span id="pdf-status" role="status">点击刷新生成实际 PDF</span><button id="refresh-pdf" class="secondary">刷新 PDF</button><a id="open-pdf" target="_blank" rel="noopener" hidden>在新窗口打开</a></div><iframe id="pdf-frame" title="实际 PDF 分页预览"></iframe></div>
+      <aside id="typography-panel" class="typography-panel" aria-labelledby="typography-heading" hidden>
+        <div class="typography-head"><div><h2 id="typography-heading">排版设置</h2><small>实时预览 · 每份简历独立保存</small></div><button id="typography-close" class="icon quiet" aria-label="关闭排版设置">✕</button></div>
+        <div class="typography-scroll" id="typography-fields">
+          <p class="typography-note">留空使用模板默认值。字体优先复用本机资源，找不到时使用备用字体。</p>
+          <datalist id="font-suggestions"><option value="PingFang SC"><option value="Source Han Sans SC"><option value="Noto Sans CJK SC"><option value="Noto Serif CJK SC"><option value="Microsoft YaHei"><option value="SimSun"><option value="Hiragino Sans"><option value="Yu Gothic"><option value="Yu Mincho"><option value="Arial"><option value="Helvetica Neue"><option value="Inter"><option value="Aptos"><option value="Calibri"><option value="Times New Roman"></datalist>
+          <fieldset><legend>字体</legend>
+            <button id="local-fonts" type="button" class="secondary local-fonts">读取本机字体</button><p id="local-fonts-status" class="typography-note" role="status">可直接输入字体名称，无需安装额外字体包。</p>
+            <label class="type-row" for="type-font_cjk"><span>中文 / 日文（备用）</span><input id="type-font_cjk" data-typography="font_cjk" type="text" list="font-suggestions" maxlength="100" autocomplete="off" placeholder="系统默认"></label>
+            <label class="type-row" for="type-font_latin"><span>英文（优先）</span><input id="type-font_latin" data-typography="font_latin" type="text" list="font-suggestions" maxlength="100" autocomplete="off" placeholder="系统默认"></label>
+          </fieldset>
+          <fieldset><legend>字号 · pt</legend>
+            <label class="type-row" for="type-name_size"><span>姓名 H1</span><input id="type-name_size" data-typography="name_size" type="number" min="10" max="40" step="0.5"></label>
+            <label class="type-row" for="type-h2_size"><span>模块标题 H2</span><input id="type-h2_size" data-typography="h2_size" type="number" min="8" max="30" step="0.5"></label>
+            <label class="type-row" for="type-h3_size"><span>项目标题 H3</span><input id="type-h3_size" data-typography="h3_size" type="number" min="8" max="26" step="0.5"></label>
+            <label class="type-row" for="type-h4_size"><span>小标题 H4</span><input id="type-h4_size" data-typography="h4_size" type="number" min="8" max="24" step="0.5"></label>
+            <label class="type-row" for="size"><span>正文</span><input id="size" type="number" min="8" max="16" step="0.5" value="10.5" required></label>
+          </fieldset>
+          <fieldset><legend>间距</legend>
+            <label class="type-row" for="type-line_height"><span>正文行距</span><input id="type-line_height" data-typography="line_height" type="number" min="1" max="2.5" step="0.05"></label>
+            <label class="type-row" for="type-paragraph_gap"><span>段落间距 · pt</span><input id="type-paragraph_gap" data-typography="paragraph_gap" type="number" min="0" max="24" step="0.5"></label>
+            <label class="type-row" for="type-section_gap"><span>模块间距 · pt</span><input id="type-section_gap" data-typography="section_gap" type="number" min="0" max="36" step="0.5"></label>
+            <label class="type-row" for="type-list_gap"><span>列表间距 · pt</span><input id="type-list_gap" data-typography="list_gap" type="number" min="0" max="16" step="0.5"></label>
+          </fieldset>
+          <fieldset><legend>页面边距 · mm</legend>
+            <label class="type-row" for="type-margin_top"><span>上</span><input id="type-margin_top" data-typography="margin_top" type="number" min="5" max="35" step="0.5"></label>
+            <label class="type-row" for="type-margin_bottom"><span>下</span><input id="type-margin_bottom" data-typography="margin_bottom" type="number" min="5" max="35" step="0.5"></label>
+            <label class="type-row" for="type-margin_left"><span>左</span><input id="type-margin_left" data-typography="margin_left" type="number" min="5" max="35" step="0.5"></label>
+            <label class="type-row" for="type-margin_right"><span>右</span><input id="type-margin_right" data-typography="margin_right" type="number" min="5" max="35" step="0.5"></label>
+          </fieldset>
+          <fieldset><legend>外观</legend>
+            <label class="type-row" for="type-theme_color"><span>主题色</span><span class="type-color"><input type="color" data-color-for="theme_color" aria-label="选择主题色" value="#222222"><input id="type-theme_color" data-typography="theme_color" type="text" maxlength="7" placeholder="模板默认" pattern="#[0-9a-fA-F]{6}" autocomplete="off"></span></label>
+            <label class="type-row" for="type-text_color"><span>正文颜色</span><span class="type-color"><input type="color" data-color-for="text_color" aria-label="选择正文颜色" value="#222222"><input id="type-text_color" data-typography="text_color" type="text" maxlength="7" placeholder="模板默认" pattern="#[0-9a-fA-F]{6}" autocomplete="off"></span></label>
+            <label class="type-row" for="type-rule_color"><span>分隔线颜色</span><span class="type-color"><input type="color" data-color-for="rule_color" aria-label="选择分隔线颜色" value="#222222"><input id="type-rule_color" data-typography="rule_color" type="text" maxlength="7" placeholder="模板默认" pattern="#[0-9a-fA-F]{6}" autocomplete="off"></span></label>
+          </fieldset>
+        </div>
+        <div class="typography-foot"><button id="typography-reset" class="secondary">恢复模板默认设置</button><button id="typography-done" class="primary">完成</button></div>
+      </aside>
+      </div>
       <footer id="preview-footer" class="preview-footer">实时 HTML · A4 宽度 · 实际分页请切换 PDF 预览</footer>
     </section>
   </main>

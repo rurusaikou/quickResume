@@ -206,3 +206,92 @@ def layout_resume(safe_html, theme, photo=''):
     if section:
         output += '<section class="resume-section">' + _entry_rows(section) + '</section>'
     return output
+
+
+# Only explicitly customised values override the existing template CSS.
+# Whitelisting and numeric bounds prevent arbitrary CSS/HTML injection.
+TYPOGRAPHY_NUMBERS = {
+    'name_size': (10, 40), 'h2_size': (8, 30), 'h3_size': (8, 26),
+    'h4_size': (8, 24), 'line_height': (1, 2.5),
+    'paragraph_gap': (0, 24), 'section_gap': (0, 36), 'list_gap': (0, 16),
+    'margin_top': (5, 35), 'margin_bottom': (5, 35),
+    'margin_left': (5, 35), 'margin_right': (5, 35),
+}
+FONT_FALLBACK = "'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Hiragino Sans GB','Heiti SC','Microsoft YaHei','Noto Sans CJK JP','Yu Gothic',sans-serif"
+
+
+def _bounded_number(value, limits):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return None
+    return number if limits[0] <= number <= limits[1] else None
+
+
+def normalize_size(size):
+    value = _bounded_number(size, (8, 16))
+    return value if value is not None else 10.5
+
+
+def typography_css(theme, settings=None):
+    """Safe CSS shared by live preview, standalone HTML and PDF export."""
+    if not isinstance(settings, dict):
+        return ''
+    theme = normalize_theme(theme)
+    values = {}
+    for key, limits in TYPOGRAPHY_NUMBERS.items():
+        value = _bounded_number(settings.get(key), limits)
+        if value is not None:
+            values[key] = value
+    variables, rules = [], []
+    # Family names are quoted CSS strings; no URLs or user-supplied declarations.
+    fonts = []
+    for key in ('font_latin', 'font_cjk'):
+        name = settings.get(key)
+        if isinstance(name, str):
+            name = name.strip()
+            if 0 < len(name) <= 100 and re.fullmatch(r"[\w .&()+-]+", name):
+                fonts.append('"' + name + '"')
+    if fonts:
+        variables.append('--qr-font-family:' + ','.join(fonts + [FONT_FALLBACK]))
+        rules.append('body{font-family:var(--qr-font-family)}')
+    for key, selector in [('name_size', 'body h1,body.business .identity h1'),
+                          ('h2_size', 'body h2'), ('h3_size', 'body h3'),
+                          ('h4_size', 'body h4')]:
+        if key in values:
+            variables.append(f'--qr-{key}:{values[key]:g}pt')
+            rules.append(f'{selector}{{font-size:var(--qr-{key})}}')
+    for key, selector, property_name, unit in [
+        ('line_height', 'body,body.business', 'line-height', ''),
+        ('paragraph_gap', 'body p,body .identity .identity-contact', 'margin-block', 'pt'),
+        ('section_gap', 'body h2', 'margin-top', 'pt'),
+        ('list_gap', 'body li', 'margin-block', 'pt'),
+    ]:
+        if key in values:
+            variables.append(f'--qr-{key}:{values[key]:g}{unit}')
+            # Gap means the total vertical margin, not a gap on each side.
+            expression = f'calc(var(--qr-{key}) / 2)' if property_name == 'margin-block' else f'var(--qr-{key})'
+            rules.append(f'{selector}{{{property_name}:{expression}}}')
+    for key, selector, property_name in [
+        ('theme_color', 'body h1,body.business .identity h1,body h2,body.business h2,body.business .entry-date', 'color'),
+        ('text_color', 'body,body.minimal .identity p', 'color'),
+        ('rule_color', 'body h2,body.business h2', 'border-color'),
+    ]:
+        color = settings.get(key)
+        if isinstance(color, str) and re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+            variables.append(f'--qr-{key}:{color}')
+            rules.append(f'{selector}{{{property_name}:var(--qr-{key})}}')
+            if key == 'theme_color' and theme == 'business':
+                rules.append('body.business .resume::before{background:var(--qr-theme_color)}')
+    if any(key.startswith('margin_') for key in values):
+        vertical, horizontal = (11, 14) if theme == 'business' else (14, 16)
+        top, right, bottom, left = [values.get('margin_' + side, default) for side, default in
+                                   [('top', vertical), ('right', horizontal), ('bottom', vertical), ('left', horizontal)]]
+        margins = f'{top:g}mm {right:g}mm {bottom:g}mm {left:g}mm'
+        # @page needs literal lengths for dependable print support.
+        rules += [f'@page{{margin:{margins}}}', f'@page business{{margin:{margins}}}',
+                  f'body .resume,body.business .resume{{max-width:{210-left-right:g}mm}}',
+                  f'@media screen{{body,body.business{{padding:{margins}}}}}']
+    return (':root{' + ';'.join(variables) + '}' if variables else '') + '\n'.join(rules)

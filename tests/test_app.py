@@ -41,3 +41,17 @@ class ResumeTest(unittest.TestCase):
                 self.assertEqual(self.c.post('/api/export/pdf',json=d).data,b'%PDF-mock')
                 renderer.assert_called_once_with(html)
             self.assertEqual(self.c.post('/api/export/md',json=d).data.decode(),body)
+
+    def test_typography_shared_by_render_and_exports(self):
+        d = {'title': '简历', 'body': '# 简历\n\n## 教育背景', 'theme': 'business', 'size': 11.5,
+             'typography': {'font_cjk': 'PingFang SC', 'font_latin': 'Arial', 'h2_size': 14,
+                            'margin_left': 12, 'line_height': 1.6, 'theme_color': '#24518e'}}
+        html = self.c.post('/api/render', json=d).json['html']
+        self.assertIn('--font-size:11.5pt', html)
+        self.assertIn('--qr-h2_size:14pt', html)
+        self.assertIn('@page business{margin:11mm 14mm 11mm 12mm}', html)
+        self.assertEqual(self.c.post('/api/export/html', json=d).data.decode(), html)
+        with patch('app.generate_pdf', return_value=b'%PDF-mock') as renderer:
+            self.assertEqual(self.c.post('/api/export/pdf', json=d).data, b'%PDF-mock')
+            renderer.assert_called_once_with(html)
+        self.assertEqual(self.c.post('/api/export/md', json=d).data.decode(), d['body'])

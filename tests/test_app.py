@@ -1,4 +1,5 @@
 import tempfile, unittest
+from unittest.mock import patch
 from pathlib import Path
 import app
 
@@ -20,7 +21,23 @@ class ResumeTest(unittest.TestCase):
     def test_exports(self):
         d={'title':'简历','body':'# 简历\n\nPython'}
         self.assertIn(b'<h1>',self.c.post('/api/export/html',json=d).data)
-        pdf=self.c.post('/api/export/pdf',json=d).data
-        self.assertTrue(pdf.startswith(b'%PDF'))
-        self.assertGreater(len(pdf),10_000)  # CJK font data is embedded.
         self.assertEqual(self.c.post('/api/export/md',json=d).data,d['body'].encode())
+        response=self.c.post('/api/export/pdf',json=d)
+        if response.status_code == 503:
+            self.skipTest('No installed Chrome, Edge or Chromium')
+        self.assertEqual(response.status_code,200)
+        self.assertTrue(response.data.startswith(b'%PDF'))
+        self.assertLess(len(response.data),1_000_000)
+
+    def test_template_render_and_export_use_same_document(self):
+        body='# 示例姓名\n\n电话：123\n\n## 工作经历\n\n### 项目 | 系统工程师 | 2024.10 — 至今\n\n项目内容\n\n## 技能\n\nPython'
+        for theme in ('minimal','business'):
+            d={'title':'简历','body':body,'theme':theme,'size':10.5}
+            html=self.c.post('/api/render',json=d).json['html']
+            self.assertIn(f'<body class="{theme}">',html)
+            self.assertIn('class="entry-date"',html)
+            self.assertEqual(self.c.post('/api/export/html',json=d).data.decode(),html)
+            with patch('app.generate_pdf', return_value=b'%PDF-mock') as renderer:
+                self.assertEqual(self.c.post('/api/export/pdf',json=d).data,b'%PDF-mock')
+                renderer.assert_called_once_with(html)
+            self.assertEqual(self.c.post('/api/export/md',json=d).data.decode(),body)

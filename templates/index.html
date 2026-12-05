@@ -44,15 +44,29 @@
       </div>
       <div id="editor-surface" class="editor-surface"><div id="highlight" class="highlight" aria-hidden="true"></div><textarea id="body" spellcheck="false" aria-label="Markdown 内容" wrap="soft"></textarea></div>
       <textarea id="html-source" class="html-source" readonly spellcheck="false" aria-label="生成的 HTML 源码" hidden></textarea>
-      <footer class="editor-footer"><span id="stats">字数：0　行数：0</span><span id="document-meta">A4 · 10.5 pt · 经典模板</span></footer>
+      <footer class="editor-footer"><span id="stats">字数：0　行数：0</span><span id="document-meta">A4 · 10.5 pt · 极简专业模板</span></footer>
     </section>
     <div id="splitter" class="splitter" role="separator" aria-label="调整编辑和预览宽度" aria-orientation="vertical" aria-valuemin="25" aria-valuemax="75" aria-valuenow="46" tabindex="0"></div>
     <section class="preview-panel" aria-label="简历预览">
-      <div class="bar preview-bar"><div class="tabs"><button id="tab-a4" class="tab active" aria-pressed="true">A4 预览</button><button id="tab-pdf" class="tab" aria-pressed="false">PDF 预览</button></div><div class="bar-actions preview-options"><select id="theme" aria-label="模板"><option value="classic">经典</option><option value="modern">现代</option></select><label class="size-label">字号 <select id="size" aria-label="字号"><option>9</option><option selected>10.5</option><option>11</option><option>12</option></select></label><div id="zoom-controls" class="zoom"><button id="zoom-out" title="缩小" aria-label="缩小">−</button><button id="zoom-fit" title="适应宽度">适应</button><button id="zoom-in" title="放大" aria-label="放大">＋</button></div><button id="focus-paper" class="icon quiet" title="最大化预览" aria-label="最大化预览"><svg><use href="#i-expand"/></svg></button></div></div>
+      <div class="bar preview-bar"><div class="tabs"><button id="tab-a4" class="tab active" aria-pressed="true">A4 预览</button><button id="tab-pdf" class="tab" aria-pressed="false">PDF 预览</button></div><div class="bar-actions preview-options"><button id="theme-picker" class="secondary theme-picker" title="选择简历模板和证件照" aria-haspopup="dialog"><span id="theme-label">极简专业</span> ⌄</button><select id="theme" aria-label="当前模板" hidden><option value="minimal">极简专业</option><option value="business">商务蓝</option></select><label class="size-label">字号 <select id="size" aria-label="字号"><option>9</option><option selected>10.5</option><option>11</option><option>12</option></select></label><div id="zoom-controls" class="zoom"><button id="zoom-out" title="缩小" aria-label="缩小">−</button><button id="zoom-fit" title="适应宽度">适应</button><button id="zoom-in" title="放大" aria-label="放大">＋</button></div><button id="focus-paper" class="icon quiet" title="最大化预览" aria-label="最大化预览"><svg><use href="#i-expand"/></svg></button></div></div>
       <div id="paper" class="paper"><div id="paper-sheet" class="paper-sheet"><iframe id="preview" sandbox="allow-same-origin" title="A4 宽度实时预览"></iframe></div></div>
       <div id="pdf-pane" class="pdf-pane" hidden><div class="pdf-message"><span id="pdf-status" role="status">点击刷新生成实际 PDF</span><button id="refresh-pdf" class="secondary">刷新 PDF</button><a id="open-pdf" target="_blank" rel="noopener" hidden>在新窗口打开</a></div><iframe id="pdf-frame" title="实际 PDF 分页预览"></iframe></div>
       <footer id="preview-footer" class="preview-footer">实时 HTML · A4 宽度 · 实际分页请切换 PDF 预览</footer>
     </section>
   </main>
+  <dialog id="template-dialog" class="template-dialog" aria-labelledby="template-heading">
+    <div class="template-head"><div><h2 id="template-heading">选择简历模板</h2><p>同一份内容，两种专业排版。切换不会改变 Markdown 原文。</p></div><form method="dialog"><button class="icon quiet" aria-label="关闭模板面板">✕</button></form></div>
+    <div class="template-grid">
+      <button type="button" class="template-card" data-theme="business" aria-pressed="false">
+        <span class="template-thumb thumb-business" aria-hidden="true"><i class="thumb-band"></i><span class="thumb-identity"><i class="thumb-name"></i><i class="thumb-contact"></i><i class="thumb-photo"></i></span><span class="thumb-body"><i></i><b></b><b></b><i></i><b></b><b></b><b></b><b></b><i></i><b></b><b></b></span></span>
+        <span class="template-caption"><strong>商务蓝</strong><small>Business · 金融 / 企业</small></span><span class="template-tick" aria-hidden="true">✓</span>
+      </button>
+      <button type="button" class="template-card" data-theme="minimal" aria-pressed="true">
+        <span class="template-thumb thumb-minimal" aria-hidden="true"><span class="thumb-identity"><i class="thumb-name"></i><i class="thumb-contact"></i><i class="thumb-photo"></i></span><span class="thumb-body"><i></i><b></b><b></b><i></i><b></b><b></b><b></b><b></b><i></i><b></b><b></b></span></span>
+        <span class="template-caption"><strong>极简专业</strong><small>Minimal · 产品 / 咨询</small></span><span class="template-tick" aria-hidden="true">✓</span>
+      </button>
+    </div>
+    <div class="photo-settings"><img id="photo-preview" alt="当前证件照" hidden><div class="photo-description"><strong>证件照（可选）</strong><small>仅保存在本机当前浏览器，自动压缩；无照片时自动适配。</small><span id="photo-status" role="status"></span></div><input id="photo-input" type="file" accept="image/jpeg,image/png,image/webp" hidden><button id="photo-upload" type="button" class="secondary">上传照片</button><button id="photo-remove" type="button" class="secondary" hidden>移除</button></div>
+  </dialog>
 </body>
 </html>

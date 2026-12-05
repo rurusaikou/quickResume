@@ -6,6 +6,7 @@ import shutil
 import os
 from playwright.sync_api import sync_playwright
 from playwright.sync_api import Error as PlaywrightError
+from resume_layout import normalize_theme, layout_resume
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024
@@ -22,10 +23,11 @@ def db():
 def render_md(body):
     return bleach.clean(markdown.markdown(body, extensions=['extra','sane_lists']), tags=['h1','h2','h3','h4','h5','h6','p','ul','ol','li','strong','em','a','blockquote','pre','code','hr','br','table','thead','tbody','tr','th','td'], attributes={'a':['href','title']}, protocols=['http','https','mailto'], strip=True)
 
-def document(body, theme='classic', size=10.5):
-    theme = theme if theme in ('classic','modern') else 'classic'
+def document(body, theme='minimal', size=10.5, photo=''):
+    theme = normalize_theme(theme)
     size = max(9, min(13, float(size)))
-    return f'<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>Resume</title><style>{CSS.read_text()} :root{{--font-size:{size}pt;}}</style></head><body class="{theme}"><main class="resume">{render_md(body)}</main></body></html>'
+    content = layout_resume(render_md(body), theme, photo)
+    return f'<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>Resume</title><style>{CSS.read_text(encoding="utf-8")} :root{{--font-size:{size}pt;}}</style></head><body class="{theme}"><main class="resume">{content}</main></body></html>'
 
 class BrowserUnavailableError(RuntimeError):
     pass
@@ -150,7 +152,7 @@ def delete(id):
 
 @app.post('/api/render')
 def preview():
-    d=request.get_json(); return jsonify(html=document(d['body'],d.get('theme'),d.get('size',10.5)))
+    d=request.get_json(); return jsonify(html=document(d['body'],d.get('theme'),d.get('size',10.5),d.get('photo','')))
 
 @app.post('/api/export/<kind>')
 def export(kind):
@@ -159,7 +161,8 @@ def export(kind):
     html = document(
         d['body'],
         d.get('theme'),
-        d.get('size', 10.5)
+        d.get('size', 10.5),
+        d.get('photo', '')
     )
 
     name = re.sub(

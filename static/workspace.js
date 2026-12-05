@@ -10,8 +10,12 @@ let navigating = false, exporting = false, editorMode = 'md';
 let zoom = null, sheetHeight = A4_HEIGHT, split = 46, frameObserver;
 let pdfUrl = '', pdfKey = '', pdfTask = null, pdfTaskKey = '', pdfVersion = 0;
 let fallbackUrl = '', rowMenu = null, rowMenuTrigger = null;
-const payload = () => ({ title: $('title').value, body: editor.value, theme: $('theme').value, size: Number($('size').value) });
-const pdfFingerprint = d => JSON.stringify([d.body, d.theme, d.size]);
+let photoData = '';
+const themeAliases = { classic: 'minimal', modern: 'business', 'modern-dual': 'minimal' };
+const themeNames = { minimal: '极简专业', business: '商务蓝' };
+function normalizeTheme(value) { const theme = themeAliases[value] || value; return Object.hasOwn(themeNames, theme) ? theme : 'minimal'; }
+const payload = () => ({ title: $('title').value, body: editor.value, theme: $('theme').value, size: Number($('size').value), photo: photoData });
+const pdfFingerprint = d => JSON.stringify([d.body, d.theme, d.size, d.photo]);
 // Local preferences and API helpers
 function readSetting(key, fallback) { try {
     return JSON.parse(localStorage.getItem('quickresume.' + key)) ?? fallback;
@@ -21,8 +25,9 @@ catch {
 } }
 function writeSetting(key, value) { try {
     localStorage.setItem('quickresume.' + key, JSON.stringify(value));
+    return true;
 }
-catch { } }
+catch { return false; } }
 function svg(name) { const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); const use = document.createElementNS(el.namespaceURI, 'use'); use.setAttribute('href', '#i-' + name); el.append(use); return el; }
 async function api(url, method = 'GET', data) {
     const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
@@ -136,7 +141,7 @@ function save() {
     clearTimeout(saveTimer);
     if (!dirty || current === null)
         return saveQueue;
-    const id = current, data = payload(), version = revision;
+    const id = current, { photo, ...data } = payload(), version = revision;
     saveQueue = saveQueue.catch(() => { }).then(async () => {
         // A queued duplicate of an already saved revision does not need a write.
         if (current === id && revision === version && !dirty)
@@ -160,7 +165,7 @@ function setNavigationBusy(value) {
     navigating = value;
     editor.readOnly = value;
     $('title').readOnly = value;
-    for (const id of ['new', 'import', 'save', 'rename', 'theme', 'size'])
+    for (const id of ['new', 'import', 'save', 'rename', 'theme-picker', 'size'])
         $(id).disabled = value;
 }
 async function navigate(fn) {
@@ -180,7 +185,10 @@ async function load(data) {
     $('title').value = data.title;
     editor.value = data.body;
     const settings = readSetting('document.' + current, {});
-    $('theme').value = ['classic', 'modern'].includes(settings.theme) ? settings.theme : 'classic';
+    $('theme').value = normalizeTheme(settings.theme);
+    photoData = typeof settings.photo === 'string' && settings.photo.startsWith('data:image/jpeg;base64,') && settings.photo.length <= 250000 ? settings.photo : '';
+    updateTemplateUI();
+    $('photo-status').textContent = '';
     $('size').value = ['9', '10.5', '11', '12'].includes(String(settings.size)) ? String(settings.size) : '10.5';
     dirty = false;
     revision++;
@@ -230,8 +238,54 @@ function deleteResume(id) {
 function schedulePreview() { clearTimeout(renderTimer); renderVersion++; renderTimer = setTimeout(() => act(renderPreview), 160); }
 function changed() { if (navigating)
     return; dirty = true; revision++; status('正在编辑 · 尚未保存'); clearTimeout(saveTimer); saveTimer = setTimeout(() => act(save), 500); updateEditor(); markPdfStale(); schedulePreview(); }
-function appearanceChanged() { if (current !== null)
-    writeSetting('document.' + current, { theme: $('theme').value, size: $('size').value }); updateMeta(); markPdfStale(); schedulePreview(); }
+function appearanceSettings() { return { theme: $('theme').value, size: $('size').value, photo: photoData }; }
+function appearanceChanged() {
+    if (current !== null && !writeSetting('document.' + current, appearanceSettings()))
+        status('本地存储空间不足，当前样式可能无法记忆', 'error');
+    updateTemplateUI(); updateMeta(); markPdfStale(); schedulePreview();
+}
+function updateTemplateUI() {
+    const theme = normalizeTheme($('theme').value);
+    $('theme-label').textContent = themeNames[theme];
+    for (const card of $('template-dialog').querySelectorAll('[data-theme]'))
+        card.setAttribute('aria-pressed', String(card.dataset.theme === theme));
+    $('photo-preview').hidden = !photoData;
+    $('photo-remove').hidden = !photoData;
+    if (photoData) $('photo-preview').src = photoData;
+    else $('photo-preview').removeAttribute('src');
+}
+function changePhoto(value) {
+    // Persist before accepting the change; a quota failure must not silently lose a photo.
+    if (current === null) return;
+    if (!writeSetting('document.' + current, { ...appearanceSettings(), photo: value }))
+        throw Error('本地存储空间不足，请移除其他简历的照片后重试');
+    photoData = value;
+    updateTemplateUI(); markPdfStale(); schedulePreview();
+}
+async function compressPhoto(file) {
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 15 * 1024 * 1024)
+        throw Error('请选择 15 MB 以内的 JPG、PNG 或 WebP 照片');
+    const url = URL.createObjectURL(file);
+    try {
+        const image = new Image();
+        image.src = url;
+        await image.decode();
+        if (!image.naturalWidth || !image.naturalHeight) throw Error('无法读取照片');
+        const canvas = document.createElement('canvas');
+        const factor = Math.min(1, 480 / Math.max(image.naturalWidth, image.naturalHeight));
+        canvas.width = Math.max(1, Math.round(image.naturalWidth * factor));
+        canvas.height = Math.max(1, Math.round(image.naturalHeight * factor));
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        let result = canvas.toDataURL('image/jpeg', .85);
+        if (result.length > 250000) result = canvas.toDataURL('image/jpeg', .65);
+        if (!result.startsWith('data:image/jpeg;base64,') || result.length > 250000)
+            throw Error('照片压缩失败，请选择较小的图片');
+        return result;
+    } finally { URL.revokeObjectURL(url); }
+}
+
 async function renderPreview() {
     clearTimeout(renderTimer);
     const version = ++renderVersion;
@@ -242,7 +296,7 @@ async function renderPreview() {
     $('preview').srcdoc = data.html;
 }
 // Markdown workspace and source preview
-function updateMeta() { $('document-meta').textContent = `A4 · ${$('size').value} pt · ${$('theme').selectedOptions[0]?.textContent || '经典'}模板`; }
+function updateMeta() { $('document-meta').textContent = `A4 · ${$('size').value} pt · ${$('theme').selectedOptions[0]?.textContent || '极简专业'}模板`; }
 function highlightLine(line, number) {
     const div = document.createElement('div');
     div.className = 'line';
@@ -609,6 +663,34 @@ editor.onscroll = syncEditorScroll;
 editor.addEventListener('compositionstart', () => $('editor-surface').classList.add('composing'));
 editor.addEventListener('compositionend', () => { $('editor-surface').classList.remove('composing'); updateEditor(); });
 $('theme').onchange = appearanceChanged;
+$('theme-picker').onclick = () => { updateTemplateUI(); $('template-dialog').showModal(); };
+$('template-dialog').addEventListener('click', e => {
+    const card = e.target.closest('[data-theme]');
+    if (!card) return;
+    $('theme').value = normalizeTheme(card.dataset.theme);
+    appearanceChanged();
+    $('template-dialog').close();
+});
+$('photo-upload').onclick = () => $('photo-input').click();
+$('photo-input').onchange = async () => {
+    const file = $('photo-input').files[0], id = current;
+    $('photo-input').value = '';
+    if (!file) return;
+    $('photo-upload').disabled = $('photo-remove').disabled = true;
+    $('photo-status').textContent = '正在处理照片…';
+    try {
+        const value = await compressPhoto(file);
+        if (current !== id) return;
+        changePhoto(value);
+        $('photo-status').textContent = '已保存照片';
+    } catch (e) {
+        if (current === id) $('photo-status').textContent = e.message;
+    } finally { $('photo-upload').disabled = $('photo-remove').disabled = false; }
+};
+$('photo-remove').onclick = () => {
+    try { changePhoto(''); $('photo-status').textContent = '已移除照片'; }
+    catch (e) { $('photo-status').textContent = e.message; }
+};
 $('size').onchange = appearanceChanged;
 $('save').onclick = () => act(save);
 $('rename').onclick = () => { $('title').focus(); $('title').select(); };
@@ -666,6 +748,7 @@ document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.ke
     e.preventDefault();
     act(save);
 } if (e.key === 'Escape') {
+    if ($('template-dialog').open) return;
     const menuOpen = Boolean(rowMenu) || !$('export-options').hidden;
     closeRowMenu(true);
     closeExportMenu();

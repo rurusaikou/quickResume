@@ -25,13 +25,15 @@ MOCK = r"""({rows, pdf, css}) => {
   window.testRows = rows;
   window.exportCount = 0;
   window.exportKinds = [];
+  window.lastRender = null;
+  window.lastExport = null;
   window.unavailable = false;
   const json = (x, status = 200) => new Response(JSON.stringify(x), {
     status, headers: {'Content-Type': 'application/json'}
   });
   const escape = s => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
   const render = d => '<!doctype html><html><head><meta charset="utf-8"><style>' + css +
-    '</style></head><body><main class="resume">' + d.body.split('\n').map(line => {
+    '</style></head><body class="' + escape(d.theme || '') + '"><main class="resume">' + (d.photo ? '<img class="resume-photo" src="' + d.photo + '">' : '') + d.body.split('\n').map(line => {
       const m = line.match(/^(#{1,6}) (.*)/);
       return m ? `<h${m[1].length}>${escape(m[2])}</h${m[1].length}>` : `<p>${escape(line)}</p>`;
     }).join('') + '</main></body></html>';
@@ -49,8 +51,8 @@ MOCK = r"""({rows, pdf, css}) => {
       if (method === 'PUT') { Object.assign(row, d); return json({ok: true}); }
       if (method === 'DELETE') { window.testRows = testRows.filter(r => r.id !== id); return json({ok: true}); }
     }
-    if (url === '/api/render') return json({html: render(d)});
-    if (url.startsWith('/api/export/')) exportKinds.push(url.split('/').pop());
+    if (url === '/api/render') { window.lastRender = d; return json({html: render(d)}); }
+    if (url.startsWith('/api/export/')) { exportKinds.push(url.split('/').pop()); window.lastExport = d; }
     if (url === '/api/export/pdf') {
       exportCount++;
       if (unavailable) return json({code: 'BROWSER_UNAVAILABLE', message: 'no browser'}, 503);
@@ -111,6 +113,44 @@ class WorkspaceTest(unittest.TestCase):
                 page.add_script_tag(content=(ROOT / 'static/workspace.js').read_text(encoding='utf-8'))
                 page.wait_for_function("document.querySelector('#preview').contentDocument?.querySelector('h1')?.textContent === '示例姓名'")
                 page.wait_for_function("!document.querySelector('#title').readOnly")
+                # Theme picker changes only layout, not the original Markdown.
+                self.assertEqual(page.locator('#theme').input_value(), 'minimal')
+                original = page.locator('#body').input_value()
+                for theme, label in [('business', '商务蓝'), ('minimal', '极简专业')]:
+                    page.locator('#theme-picker').click()
+                    self.assertTrue(page.locator('#template-dialog').is_visible())
+                    self.assertEqual(page.locator('.template-card').count(), 2)
+                    page.locator(f'[data-theme={theme}]').click()
+                    self.assertFalse(page.locator('#template-dialog').is_visible())
+                    self.assertEqual(page.locator('#theme-label').inner_text(), label)
+                    page.wait_for_function(f"lastRender?.theme === '{theme}'")
+                    self.assertEqual(page.locator('#body').input_value(), original)
+                    self.assertEqual(page.evaluate('exportKinds.length'), 0)
+                # Optional photo is compressed locally, included in render/export and removable.
+                page.locator('#theme-picker').click()
+                png = page.evaluate("""() => {
+                    const c = document.createElement('canvas'); c.width = 900; c.height = 1200;
+                    const ctx = c.getContext('2d'); ctx.fillStyle = '#a1c6eb'; ctx.fillRect(0, 0, 900, 1200);
+                    return c.toDataURL('image/png').split(',')[1];
+                }""")
+                page.locator('#photo-input').set_input_files({'name': 'sample.png', 'mimeType': 'image/png', 'buffer': base64.b64decode(png)})
+                page.wait_for_function("lastRender?.photo?.startsWith('data:image/jpeg;base64,')")
+                self.assertTrue(page.locator('#photo-preview').is_visible())
+                self.assertLess(len(page.evaluate('lastRender.photo')), 250000)
+                self.assertEqual(page.evaluate("JSON.parse(localStorage.getItem('quickresume.document.1')).photo"), page.evaluate('lastRender.photo'))
+                page.get_by_role('button', name='关闭模板面板').click()
+                page.locator('#export-menu').click()
+                page.locator('[data-export=html]').click()
+                with page.expect_download() as photo_download:
+                    page.locator('#export-download').click()
+                self.assertTrue(photo_download.value.suggested_filename.endswith('.html'))
+                self.assertTrue(page.evaluate("lastExport.photo.startsWith('data:image/jpeg;base64,')"))
+                page.locator('#theme-picker').click()
+                page.locator('#photo-remove').click()
+                page.wait_for_function("lastRender?.photo === ''")
+                self.assertFalse(page.locator('#photo-preview').is_visible())
+                page.keyboard.press('Escape')
+                self.assertFalse(page.locator('#template-dialog').is_visible())
                 # Search, edit, autosave, HTML source and formatting.
                 page.locator('#search').fill('IT')
                 self.assertEqual(page.locator('.resume-row').count(), 1)
@@ -226,13 +266,14 @@ class WorkspaceTest(unittest.TestCase):
                 page.wait_for_function("document.querySelector('#title').value.endsWith('副本') && !document.querySelector('#title').readOnly")
                 self.assertEqual(page.evaluate('testRows.length'), 5)
                 self.assertIsNone(page.locator('#pdf-frame').get_attribute('src'))
-                page.locator('#theme').select_option('modern')
+                page.locator('#theme-picker').click()
+                page.locator('[data-theme=business]').click()
                 page.locator('#size').select_option('11')
                 page.locator('.resume-select').first.click()
                 page.wait_for_function("document.querySelector('#title').value === 'AI产品经理简历' && !document.querySelector('#title').readOnly")
                 page.locator('.resume-select').last.click()
                 page.wait_for_function("document.querySelector('#title').value.endsWith('副本') && !document.querySelector('#title').readOnly")
-                self.assertEqual(page.locator('#theme').input_value(), 'modern')
+                self.assertEqual(page.locator('#theme').input_value(), 'business')
                 self.assertEqual(page.locator('#size').input_value(), '11')
                 page.on('dialog', lambda dialog: dialog.accept())
                 page.locator('.row-menu').last.click()

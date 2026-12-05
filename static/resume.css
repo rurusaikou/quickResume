@@ -1,18 +1,47 @@
+/* Only document styling. Workspace colours remain independent of the template. */
 @page { size: A4; margin: 14mm 16mm; }
+@page business { size: A4; margin: 11mm 14mm; }
 :root { --font-size: 10.5pt; }
 * { box-sizing: border-box; }
-body { margin: 0; color: #24272b; font-family: 'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Hiragino Sans GB','Heiti SC','Microsoft YaHei',sans-serif; font-size: var(--font-size); line-height: 1.55; overflow-wrap: anywhere; }
+body {
+    margin: 0; color: #222; background: #fff;
+    font-family: 'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Hiragino Sans GB','Heiti SC','Microsoft YaHei',sans-serif;
+    font-size: var(--font-size); line-height: 1.45; overflow-wrap: anywhere;
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
 .resume { max-width: 178mm; margin: auto; }
-h1 { font-size: 2em; margin: 0 0 .15em; color: #17212c; }
-h1 + p { color: #535c66; margin: 0 0 1em; }
-h2 { font-size: 1.25em; border-bottom: 1px solid #66717d; padding-bottom: .15em; margin: 1em 0 .45em; color: #182432; }
-h3 { font-size: 1.08em; margin: .55em 0 .15em; }
-h1,h2,h3,h4 { break-after: avoid; }
-p { margin: .25em 0; orphans: 2; widows: 2; }
-ul,ol { margin: .25em 0 .55em; padding-left: 1.4em; }
-li { margin: .15em 0; break-inside: avoid; }
+.resume-header { display: flow-root; margin: 0 0 2mm; }
+.identity { min-width: 0; }
+.resume-photo { display: block; float: right; margin: 0 0 2mm 6mm; width: 23mm; height: 31mm; break-inside: avoid; object-fit: contain; object-position: center top; }
+h1 { font-size: 1.95em; line-height: 1.25; margin: 0 0 .2em; color: #171717; }
+.identity .identity-contact { font-size: .88em; margin: .3em 0; }
+.identity table { width: auto; max-width: 100%; }
+.identity pre { overflow-wrap: anywhere; }
+h2 { font-size: 1.22em; line-height: 1.35; border-bottom: .7pt solid #333; padding-bottom: .13em; margin: .85em 0 .4em; color: #161616; }
+h3 { font-size: 1.03em; margin: .55em 0 .12em; }
+h4 { font-size: 1em; margin: .45em 0 .12em; }
+h1,h2,h3,h4,h5,h6 { break-after: avoid; break-inside: avoid; }
+.resume-section { min-width: 0; }
+p { margin: .2em 0; orphans: 2; widows: 2; }
+ul,ol { margin: .25em 0 .45em; padding-left: 1.35em; }
+li { margin: .1em 0; break-inside: avoid; }
 a { color: inherit; text-decoration: none; }
-table { width:100%; border-collapse:collapse; } td,th { padding:.2em; text-align:left; border-bottom:1px solid #ddd; }
-pre { white-space:pre-wrap; }
-.modern h1,.modern h2 { color:#245f72; } .modern h2 { border-color:#85aab2; }
-@media screen { body { padding:14mm 16mm; } }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; } td,th { padding: .2em; text-align: left; border-bottom: 1px solid #ddd; }
+tr { break-inside: avoid; } pre { white-space: pre-wrap; }
+.entry-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1em; }
+.entry-title { flex: 1 1 42%; min-width: 0; }
+.entry-role { flex: 0 1 auto; }
+.entry-date { margin-left: auto; white-space: nowrap; text-align: right; font-size: .94em; }
+/* 03 / Minimal: neutral, dense, single column. */
+.minimal .identity p { color: #333; }
+/* 02 / Business: a restrained deep-blue masthead, right-hand photo. */
+body.business { page: business; line-height: 1.43; }
+.business .resume { max-width: 182mm; }
+.business .resume::before { content: ''; display: block; height: 3.8mm; margin: 0 0 5mm; background: linear-gradient(52deg,#12377f 0 53%,#fff 53.1% 53.7%,#14294e 53.8%); }
+.business .identity h1 { text-align: center; font-size: 1.6em; }
+.business h2 { color: #17457f; border-color: #798a9e; }
+.business .entry-date { color: #172f55; }
+@media screen {
+    body { padding: 14mm 16mm; }
+    body.business { padding: 11mm 14mm; }
+}

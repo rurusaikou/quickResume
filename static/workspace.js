@@ -36,7 +36,7 @@ async function api(url, method = 'GET', data) {
         throw Error(await r.text());
     return r.json();
 }
-function status(message, kind = '') {
+function setSaveStatus(message, kind = '') {
     const el = $('status');
     el.className = 'status ' + kind;
     el.replaceChildren();
@@ -44,8 +44,17 @@ function status(message, kind = '') {
         el.append(svg('check'));
     el.append(document.createTextNode(message));
 }
-function savedStatus() { status('已自动保存 · ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }), 'saved'); }
-function fail(e) { status('操作失败：' + e.message, 'error'); }
+function savedStatus() { setSaveStatus('已自动保存 · ' + new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }), 'saved'); }
+let notificationTimer;
+function notify(message, kind = '') {
+    const el = $('operation-notice');
+    clearTimeout(notificationTimer);
+    el.className = 'operation-notice ' + kind;
+    el.textContent = message;
+    el.hidden = false;
+    notificationTimer = setTimeout(() => { el.hidden = true; }, kind === 'error' ? 6000 : 3000);
+}
+function fail(e) { notify('操作失败：' + e.message, 'error'); }
 function act(fn) { Promise.resolve().then(fn).catch(fail); }
 function timeLabel(value) {
     const d = new Date(value);
@@ -148,7 +157,13 @@ function save() {
         // A queued duplicate of an already saved revision does not need a write.
         if (current === id && revision === version && !dirty)
             return;
-        await api('/api/resumes/' + id, 'PUT', data);
+        if (current === id && revision === version) setSaveStatus('正在保存…');
+        try {
+            await api('/api/resumes/' + id, 'PUT', data);
+        } catch (e) {
+            if (current === id && revision === version) setSaveStatus('保存失败 · 尚未保存', 'error');
+            throw e;
+        }
         if (current === id && revision === version) {
             dirty = false;
             savedStatus();
@@ -242,11 +257,11 @@ function deleteResume(id) {
 }
 function schedulePreview() { clearTimeout(renderTimer); renderVersion++; renderTimer = setTimeout(() => act(renderPreview), 160); }
 function changed() { if (navigating)
-    return; dirty = true; revision++; status('正在编辑 · 尚未保存'); clearTimeout(saveTimer); saveTimer = setTimeout(() => act(save), 500); updateEditor(); markPdfStale(); schedulePreview(); }
+    return; dirty = true; revision++; setSaveStatus('正在编辑 · 尚未保存'); clearTimeout(saveTimer); saveTimer = setTimeout(() => act(save), 500); updateEditor(); markPdfStale(); schedulePreview(); }
 function appearanceSettings() { return { theme: $('theme').value, size: bodySize, photo: photoData, typography: { ...typography } }; }
 function appearanceChanged() {
     if (current !== null && !writeSetting('document.' + current, appearanceSettings()))
-        status('本地存储空间不足，当前样式可能无法记忆', 'error');
+        notify('本地存储空间不足，当前样式可能无法记忆', 'error');
     updateTemplateUI(); updateTypographyDefaults(); updateMeta(); markPdfStale(); schedulePreview();
 }
 // Typography overrides are optional. Empty fields inherit the current template.
@@ -522,7 +537,7 @@ function editFormat(kind) {
         const lines = old.slice(a, b).split('\n');
         const nonempty = lines.filter(line => line.trim());
         const remove = nonempty.length > 0 && nonempty.every(line => hasPrefix(line, kind));
-        if (!nonempty.length) { status('请先输入需要设置格式的文字'); return; }
+        if (!nonempty.length) { notify('请先输入需要设置格式的文字'); return; }
         let number = 0;
         replacement = lines.map(line => {
             if (!line.trim() && lines.length > 1) return line;
@@ -539,21 +554,21 @@ function editFormat(kind) {
         } else {
             // Do not add repeated delimiters or placeholder text on an empty selection.
             const selected = old.slice(a, b);
-            if (!selected.trim()) { status('请先选中需要设置格式的文字'); return; }
-            if (selected.includes('\n')) { status('请逐行选择文字设置行内格式'); return; }
+            if (!selected.trim()) { notify('请先选中需要设置格式的文字'); return; }
+            if (selected.includes('\n')) { notify('请逐行选择文字设置行内格式'); return; }
             const leading = selected.match(/^\s*/)[0], trailing = selected.match(/\s*$/)[0];
             a += leading.length; b -= trailing.length;
             const text = old.slice(a, b);
             // Avoid invalid nested asterisks and accidental partial reformatting.
-            if ((kind === 'bold' || kind === 'italic') && /\*/.test(text)) { status('请先取消已有的星号格式，再设置新格式'); return; }
-            if (kind === 'code' && text.includes('`')) { status('所选文字包含反引号，请先调整选择'); return; }
+            if ((kind === 'bold' || kind === 'italic') && /\*/.test(text)) { notify('请先取消已有的星号格式，再设置新格式'); return; }
+            if (kind === 'code' && text.includes('`')) { notify('所选文字包含反引号，请先调整选择'); return; }
             let left, right;
             if (kind === 'link') {
                 const input = prompt('请输入链接地址（https://、http:// 或 mailto:）', 'https://');
                 if (input === null) return;
                 let url;
-                try { url = new URL(input.trim()); } catch { status('链接地址无效'); return; }
-                if (!['https:', 'http:', 'mailto:'].includes(url.protocol)) { status('不支持此链接类型'); return; }
+                try { url = new URL(input.trim()); } catch { notify('链接地址无效'); return; }
+                if (!['https:', 'http:', 'mailto:'].includes(url.protocol)) { notify('不支持此链接类型'); return; }
                 left = '['; right = '](' + url.href.replaceAll('(', '%28').replaceAll(')', '%29') + ')';
             } else {
                 left = right = {bold: '**', italic: '*', code: '`'}[kind];
@@ -749,7 +764,7 @@ async function offerPrint(data) {
     const result = await api('/api/render', 'POST', data);
     // This link has its own state so an autosave cannot remove the print fallback.
     clearPrintFallback();
-    status('未找到本地兼容浏览器');
+    notify('未找到本地兼容浏览器');
     fallbackUrl = URL.createObjectURL(new Blob([result.html], { type: 'text/html;charset=utf-8' }));
     $('print-fallback').href = fallbackUrl;
     $('print-fallback').hidden = false;
@@ -761,11 +776,9 @@ async function exportResume(kind) {
     clearPrintFallback();
     $('export-download').disabled = true;
     const data = payload(), sourceId = current;
-    status('正在导出…');
     try {
         if (webRuntime && kind === 'pdf') {
             await webRuntime.print(data);
-            status(dirty ? '尚未保存 · 已打开打印窗口' : '已打开打印窗口');
             return;
         }
         const blob = await fetchExport(kind, data);
@@ -777,7 +790,7 @@ async function exportResume(kind) {
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        status(dirty ? '尚未保存 · 导出完成' : '导出完成', dirty ? '' : 'saved');
+        notify('已发起文件下载');
     }
     catch (e) {
         if (kind === 'pdf' && e.code === 'BROWSER_UNAVAILABLE' && current === sourceId)

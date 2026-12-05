@@ -1131,3 +1131,22 @@ body:has(#template-dialog[open]) #theme-picker .dropdown-chevron {
   .library-actions { margin-left: auto; }
   .workspace[data-sidebar=collapsed] .library-actions { margin-left: 0; }
 }
+
+/* Transient operation feedback is independent of the save indicator. */
+.operation-notice {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 1000;
+  max-width: min(360px, calc(100vw - 48px));
+  padding: 10px 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: #334155;
+  box-shadow: 0 4px 16px #0002;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.operation-notice.error { color: #b91c1c; }
+.operation-notice[hidden] { display: none; }

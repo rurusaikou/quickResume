@@ -20,5 +20,7 @@ class ResumeTest(unittest.TestCase):
     def test_exports(self):
         d={'title':'简历','body':'# 简历\n\nPython'}
         self.assertIn(b'<h1>',self.c.post('/api/export/html',json=d).data)
-        self.assertTrue(self.c.post('/api/export/pdf',json=d).data.startswith(b'%PDF'))
+        pdf=self.c.post('/api/export/pdf',json=d).data
+        self.assertTrue(pdf.startswith(b'%PDF'))
+        self.assertGreater(len(pdf),10_000)  # CJK font data is embedded.
         self.assertEqual(self.c.post('/api/export/md',json=d).data,d['body'].encode())

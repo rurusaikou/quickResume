@@ -62,7 +62,9 @@ def preview():
 @app.post('/api/export/<kind>')
 def export(kind):
     d=request.get_json(); html=document(d['body'],d.get('theme'),d.get('size',10.5)); name=re.sub(r'[/\\\x00-\x1f]','_',str(d.get('title','resume')))[:100] or 'resume'
-    if kind=='pdf': data=HTML(string=html).write_pdf(); mime='application/pdf'
+    # Embed complete font files instead of subsets. This keeps CJK glyph maps
+    # intact in PDF viewers that do not handle subsetted TTC fonts correctly.
+    if kind=='pdf': data=HTML(string=html, base_url=app.root_path).write_pdf(full_fonts=True); mime='application/pdf'
     elif kind=='html': data=html.encode(); mime='text/html'
     elif kind=='md': data=d['body'].encode(); mime='text/markdown'
     else: return 'Not found',404

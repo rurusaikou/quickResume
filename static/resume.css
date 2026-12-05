@@ -1,7 +1,7 @@
 @page { size: A4; margin: 14mm 16mm; }
 :root { --font-size: 10.5pt; }
 * { box-sizing: border-box; }
-body { margin: 0; color: #24272b; font-family: 'Noto Sans CJK SC','PingFang SC','Hiragino Sans','Microsoft YaHei',sans-serif; font-size: var(--font-size); line-height: 1.55; overflow-wrap: anywhere; }
+body { margin: 0; color: #24272b; font-family: 'Noto Sans CJK SC','Source Han Sans SC','PingFang SC','Hiragino Sans GB','Heiti SC','Microsoft YaHei',sans-serif; font-size: var(--font-size); line-height: 1.55; overflow-wrap: anywhere; }
 .resume { max-width: 178mm; margin: auto; }
 h1 { font-size: 2em; margin: 0 0 .15em; color: #17212c; }
 h1 + p { color: #535c66; margin: 0 0 1em; }

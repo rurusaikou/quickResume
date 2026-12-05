@@ -27,9 +27,7 @@
     <div class="status-area"><div id="status" role="status" aria-live="polite" class="status"></div><a id="print-fallback" target="_blank" rel="noopener" hidden>打开简历打印页面</a></div>
     <div class="top-actions">
       <button id="save" class="secondary" title="保存 (Ctrl/⌘+S)">保存</button>
-      <button id="focus-preview" class="secondary"><svg><use href="#i-eye"/></svg>预览</button>
-      <button id="layout" class="icon secondary" title="切换双栏/编辑模式" aria-label="切换双栏或编辑模式"><svg><use href="#i-layout"/></svg></button>
-      <div class="export-group"><button id="pdf" class="primary">导出 PDF</button><button id="export-menu" class="primary export-arrow" aria-label="其他导出格式" aria-expanded="false">⌄</button><div id="export-options" class="menu" hidden><button id="html">HTML (.html)</button><button id="md">Markdown (.md)</button></div></div>
+      <div class="export-group"><button id="export-download" class="primary">导出 PDF</button><button id="export-menu" class="primary export-arrow" aria-label="选择导出格式" aria-expanded="false">⌄</button><div id="export-options" class="menu" hidden><button data-export="pdf" aria-pressed="true">PDF (.pdf)</button><button data-export="html" aria-pressed="false">HTML (.html)</button><button data-export="md" aria-pressed="false">Markdown (.md)</button></div></div>
     </div>
   </header>
   <main id="workspace" class="workspace" data-mode="split">

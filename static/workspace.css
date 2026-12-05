@@ -235,7 +235,7 @@ button svg,.search svg,.status svg,.resume-icon svg {
   display: flex;
 }
 
-.export-group #pdf {
+.export-group #export-download {
   border-radius: 8px 0 0 8px;
 }
 
@@ -960,4 +960,9 @@ button svg,.search svg,.status svg,.resume-icon svg {
     -webkit-text-fill-color: CanvasText;
     background: Canvas;
   }
+}
+
+.format button[aria-pressed="true"], .menu button[aria-pressed="true"], .bar-actions button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--brand);
 }

@@ -24,6 +24,7 @@ MOCK = r"""({rows, pdf, css}) => {
   }});
   window.testRows = rows;
   window.exportCount = 0;
+  window.exportKinds = [];
   window.unavailable = false;
   const json = (x, status = 200) => new Response(JSON.stringify(x), {
     status, headers: {'Content-Type': 'application/json'}
@@ -49,6 +50,7 @@ MOCK = r"""({rows, pdf, css}) => {
       if (method === 'DELETE') { window.testRows = testRows.filter(r => r.id !== id); return json({ok: true}); }
     }
     if (url === '/api/render') return json({html: render(d)});
+    if (url.startsWith('/api/export/')) exportKinds.push(url.split('/').pop());
     if (url === '/api/export/pdf') {
       exportCount++;
       if (unavailable) return json({code: 'BROWSER_UNAVAILABLE', message: 'no browser'}, 503);
@@ -123,6 +125,52 @@ class WorkspaceTest(unittest.TestCase):
                 page.locator('#body').evaluate('(e) => {e.focus(); e.setSelectionRange(e.value.length-4,e.value.length)}')
                 page.locator('[data-format=bold]').click()
                 self.assertIn('**test**', page.locator('#body').input_value())
+                editor = page.locator('#body')
+                bold = page.locator('[data-format=bold]')
+                self.assertEqual(bold.get_attribute('aria-pressed'), 'true')
+                bold.click()
+                self.assertTrue(editor.input_value().endswith('- test'))
+                bold.click()
+                self.assertTrue(editor.input_value().endswith('- **test**'))
+                bold.click()
+                self.assertTrue(editor.input_value().endswith('- test'))
+                # Recover the duplicated markers produced by the old toolbar.
+                editor.fill('******test******')
+                editor.evaluate('(e) => {e.focus(); e.setSelectionRange(6,10)}')
+                bold.click()
+                self.assertEqual(editor.input_value(), 'test')
+                # Empty selection must not insert placeholders.
+                editor.evaluate('(e) => e.setSelectionRange(0,0)')
+                bold.click()
+                self.assertEqual(editor.input_value(), 'test')
+                # Toggle inline markup and retain the selected content.
+                for kind, expected in [('italic', '*test*'), ('code', '`test`')]:
+                    editor.evaluate('(e) => {e.focus(); e.select()}')
+                    button = page.locator(f'[data-format={kind}]')
+                    button.click()
+                    self.assertEqual(editor.input_value(), expected)
+                    button.click()
+                    self.assertEqual(editor.input_value(), 'test')
+                # Real links must use the URL provided by the user, not a placeholder.
+                editor.evaluate('(e) => {e.focus(); e.select()}')
+                page.once('dialog', lambda d: d.accept('https://example.org/'))
+                page.locator('[data-format=link]').click()
+                self.assertEqual(editor.input_value(), '[test](https://example.org/)')
+                page.locator('[data-format=link]').click()
+                self.assertEqual(editor.input_value(), 'test')
+                for kind, prefix in [('h1','# '),('h2','## '),('h3','### '),('ul','- '),('ol','1. '),('quote','> ')]:
+                    editor.evaluate('(e) => {e.focus(); e.select()}')
+                    button = page.locator(f'[data-format={kind}]')
+                    button.click()
+                    self.assertEqual(editor.input_value(), prefix + 'test')
+                    button.click()
+                    self.assertEqual(editor.input_value(), 'test')
+                editor.evaluate('(e) => {e.focus(); e.select()}')
+                bold.click()
+                page.locator('[data-format=undo]').click()
+                self.assertEqual(editor.input_value(), 'test')
+                page.locator('[data-format=redo]').click()
+                self.assertEqual(editor.input_value(), '**test**')
                 # Actual PDF endpoint is called only on demand; changing content marks it stale.
                 page.locator('#tab-pdf').click()
                 page.wait_for_function("document.querySelector('#pdf-status').textContent === 'PDF 已就绪'")
@@ -146,18 +194,29 @@ class WorkspaceTest(unittest.TestCase):
                 self.assertEqual(page.locator('#splitter').get_attribute('aria-valuenow'), '49')
                 page.locator('#focus-editor').click()
                 self.assertEqual(page.locator('#workspace').get_attribute('data-mode'), 'edit')
-                page.locator('#layout').click()
+                page.locator('#focus-editor').click()
                 self.assertEqual(page.locator('#workspace').get_attribute('data-mode'), 'split')
-                # Download and fallback when no local PDF browser is available.
-                with page.expect_download() as download:
-                    page.locator('#pdf').click()
-                self.assertTrue(download.value.suggested_filename.endswith('.pdf'))
+                page.locator('#focus-paper').click()
+                self.assertEqual(page.locator('#workspace').get_attribute('data-mode'), 'preview')
+                page.keyboard.press('Escape')
+                self.assertEqual(page.locator('#workspace').get_attribute('data-mode'), 'split')
+                self.assertEqual(page.locator('#layout, #focus-preview').count(), 0)
+                # Choosing a format must not download until the main button is clicked.
+                main_export = page.locator('#export-download')
+                for kind, label in [('pdf', 'PDF'), ('html', 'HTML'), ('md', 'Markdown')]:
+                    count = page.evaluate('exportKinds.length')
+                    page.locator('#export-menu').click()
+                    page.locator(f'[data-export={kind}]').click()
+                    self.assertEqual(main_export.inner_text(), '导出 ' + label)
+                    self.assertEqual(page.evaluate('exportKinds.length'), count)
+                    with page.expect_download() as download:
+                        main_export.click()
+                    self.assertTrue(download.value.suggested_filename.endswith('.' + kind))
+                    self.assertEqual(page.evaluate('exportKinds.length'), count + 1)
                 page.locator('#export-menu').click()
-                with page.expect_download() as download:
-                    page.locator('#md').click()
-                self.assertTrue(download.value.suggested_filename.endswith('.md'))
+                page.locator('[data-export=pdf]').click()
                 page.evaluate('unavailable = true')
-                page.locator('#pdf').click()
+                main_export.click()
                 page.wait_for_selector('#print-fallback')
                 self.assertTrue(page.locator('#print-fallback').get_attribute('href').startswith('blob:'))
                 page.evaluate('unavailable = false')

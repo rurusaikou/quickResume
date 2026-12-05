@@ -253,7 +253,7 @@ function highlightLine(line, number) {
     }
     else {
         // Lightweight highlighting, not a second Markdown parser. All content is text nodes.
-        const pattern = /\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|^\s*(?:[-+*]|\d+\.|>)\s|\[[^\]]+\]\([^)]*\)/g;
+        const pattern = /\[[^\]]+\]\([^)]*\)|\*\*[^*]+\*\*|__[^_]+__|(?<!\*)\*[^*]+\*(?!\*)|`[^`]+`|^\s*(?:[-+*]|\d+\.|>)\s/g;
         let offset = 0;
         for (const match of line.matchAll(pattern)) {
             div.append(document.createTextNode(line.slice(offset, match.index)));
@@ -280,6 +280,7 @@ function updateEditor() {
     $('highlight').replaceChildren(fragment);
     $('stats').textContent = `字数：${Array.from(editor.value.replace(/\s/g, '')).length.toLocaleString()}　行数：${lines.length}`;
     updateMeta();
+    updateFormatState();
     fitHighlight();
     requestAnimationFrame(fitHighlight);
 }
@@ -299,48 +300,111 @@ function setEditorMode(mode) {
         act(renderPreview);
 }
 function setWrap(value) { $('wrap').checked = value; editor.wrap = value ? 'soft' : 'off'; $('editor-surface').classList.toggle('no-wrap', !value); writeSetting('wrap', value); requestAnimationFrame(fitHighlight); }
+// Detect existing inline markup, including when only its inner text is selected.
+const inlinePatterns = {
+    bold: /(?<!\*)(\*{2,})([^*\n]+)\1(?!\*)/g,
+    italic: /(?<!\*)\*([^*\n]+)\*(?!\*)/g,
+    code: /(?<!`)`([^`\n]+)`(?!`)/g,
+    link: /\[([^\]\n]+)\]\(([^)\n]+)\)/g,
+};
+const prefixes = { h1: '# ', h2: '## ', h3: '### ', ul: '- ', ol: '1. ', quote: '> ' };
+function inlineMatch(kind, value, a, b) {
+    const pattern = inlinePatterns[kind];
+    if (!pattern) return null;
+    for (const match of value.matchAll(pattern)) {
+        const start = match.index, end = start + match[0].length;
+        const text = kind === 'bold' ? match[2] : match[1];
+        const inner = start + (kind === 'bold' ? match[1].length : 1);
+        if ((a === start && b === end) || (a >= inner && b <= inner + text.length))
+            return { index: start, length: match[0].length, text };
+    }
+    return null;
+}
+function lineRange(value, a, b) {
+    const last = b > a && value[b - 1] === '\n' ? b - 1 : b;
+    const start = a === 0 ? 0 : value.lastIndexOf('\n', a - 1) + 1;
+    const end = value.indexOf('\n', last);
+    return [start, end < 0 ? value.length : end];
+}
+function hasPrefix(line, kind) {
+    return kind === 'ol' ? /^\d+\.\s+/.test(line) : kind === 'ul' ? /^[-+*]\s+/.test(line) : line.startsWith(prefixes[kind]);
+}
+function updateFormatState() {
+    const a = editor.selectionStart, b = editor.selectionEnd, value = editor.value;
+    for (const button of $('format').querySelectorAll('[data-format]')) {
+        const kind = button.dataset.format;
+        if (kind === 'undo' || kind === 'redo') continue;
+        const [start, end] = lineRange(value, a, b);
+        const lines = value.slice(start, end).split('\n').filter(line => line.trim());
+        const active = kind in prefixes ? lines.length > 0 && lines.every(line => hasPrefix(line, kind)) : Boolean(inlineMatch(kind, value, a, b));
+        button.setAttribute('aria-pressed', String(active));
+    }
+}
 function editFormat(kind) {
-    if (navigating || editorMode !== 'md')
-        return;
+    if (navigating || editorMode !== 'md') return;
     editor.focus();
     if (kind === 'undo' || kind === 'redo') {
         document.execCommand(kind);
+        updateFormatState();
         return;
     }
     let a = editor.selectionStart, b = editor.selectionEnd;
     const old = editor.value;
     let replacement, selectionStart, selectionEnd;
-    const prefixes = { h1: '# ', h2: '## ', h3: '### ', ul: '- ', ol: '1. ', quote: '> ' };
     if (kind in prefixes) {
-        const selectionEnd = b > a && old[b - 1] === '\n' ? b - 1 : b;
-        a = a === 0 ? 0 : old.lastIndexOf('\n', a - 1) + 1;
-        let end = old.indexOf('\n', selectionEnd);
-        b = end === -1 ? old.length : end;
+        [a, b] = lineRange(old, a, b);
         const lines = old.slice(a, b).split('\n');
-        replacement = lines.map((line, i) => { const cleaned = line.replace(/^\s*(?:#{1,6}|[-+*]|\d+\.|>)\s+/, ''); return (kind === 'ol' ? `${i + 1}. ` : prefixes[kind]) + cleaned; }).join('\n');
+        const nonempty = lines.filter(line => line.trim());
+        const remove = nonempty.length > 0 && nonempty.every(line => hasPrefix(line, kind));
+        if (!nonempty.length) { status('请先输入需要设置格式的文字'); return; }
+        let number = 0;
+        replacement = lines.map(line => {
+            if (!line.trim() && lines.length > 1) return line;
+            const cleaned = line.replace(/^\s*(?:#{1,6}|[-+*]|\d+\.|>)\s+/, '');
+            return remove ? cleaned : (kind === 'ol' ? `${++number}. ` : prefixes[kind]) + cleaned;
+        }).join('\n');
         selectionStart = a;
         selectionEnd = a + replacement.length;
+    } else {
+        const existing = inlineMatch(kind, old, a, b);
+        if (existing) {
+            a = existing.index; b = a + existing.length;
+            replacement = existing.text; selectionStart = a; selectionEnd = a + replacement.length;
+        } else {
+            // Do not add repeated delimiters or placeholder text on an empty selection.
+            const selected = old.slice(a, b);
+            if (!selected.trim()) { status('请先选中需要设置格式的文字'); return; }
+            if (selected.includes('\n')) { status('请逐行选择文字设置行内格式'); return; }
+            const leading = selected.match(/^\s*/)[0], trailing = selected.match(/\s*$/)[0];
+            a += leading.length; b -= trailing.length;
+            const text = old.slice(a, b);
+            // Avoid invalid nested asterisks and accidental partial reformatting.
+            if ((kind === 'bold' || kind === 'italic') && /\*/.test(text)) { status('请先取消已有的星号格式，再设置新格式'); return; }
+            if (kind === 'code' && text.includes('`')) { status('所选文字包含反引号，请先调整选择'); return; }
+            let left, right;
+            if (kind === 'link') {
+                const input = prompt('请输入链接地址（https://、http:// 或 mailto:）', 'https://');
+                if (input === null) return;
+                let url;
+                try { url = new URL(input.trim()); } catch { status('链接地址无效'); return; }
+                if (!['https:', 'http:', 'mailto:'].includes(url.protocol)) { status('不支持此链接类型'); return; }
+                left = '['; right = '](' + url.href.replaceAll('(', '%28').replaceAll(')', '%29') + ')';
+            } else {
+                left = right = {bold: '**', italic: '*', code: '`'}[kind];
+                if (!left) return;
+            }
+            replacement = left + text + right;
+            selectionStart = a + left.length; selectionEnd = selectionStart + text.length;
+        }
     }
-    else {
-        const selected = old.slice(a, b);
-        const wrappers = { bold: ['**', '**', '粗体文字'], italic: ['*', '*', '斜体文字'], code: ['`', '`', 'code'], link: ['[', '](https://example.com)', '链接文字'] };
-        const [left, right, placeholder] = wrappers[kind] || [];
-        if (!left)
-            return;
-        const text = selected || placeholder;
-        replacement = left + text + right;
-        selectionStart = a + left.length;
-        selectionEnd = selectionStart + text.length;
-    }
-    editor.setSelectionRange(a, b);
-    const before = editor.value;
-    // Chromium preserves native undo history for insertText. Fallback for other browsers.
+    if (old.slice(a, b) === replacement) return;
+    editor.focus(); editor.setSelectionRange(a, b);
     if (!document.execCommand('insertText', false, replacement)) {
         editor.setRangeText(replacement, a, b, 'select');
-        if (editor.value !== before)
-            changed();
+        if (editor.value !== old) changed();
     }
     editor.setSelectionRange(selectionStart, selectionEnd);
+    updateFormatState();
 }
 // Resizable workspace and A4 scaling
 function applySplit(value) {
@@ -350,7 +414,16 @@ function applySplit(value) {
     writeSetting('split', split);
     requestAnimationFrame(() => { fitPaper(); fitHighlight(); });
 }
-function setLayout(mode) { workspace.dataset.mode = mode; $('focus-preview').setAttribute('aria-pressed', String(mode === 'preview')); $('layout').setAttribute('aria-pressed', String(mode === 'edit')); requestAnimationFrame(() => { fitPaper(); fitHighlight(); }); }
+function setLayout(mode) {
+    workspace.dataset.mode = mode;
+    for (const [id, target, label] of [['focus-editor', 'edit', '编辑区'], ['focus-paper', 'preview', '预览区']]) {
+        const button = $(id), active = mode === target;
+        button.setAttribute('aria-pressed', String(active));
+        button.title = active ? '恢复双栏 (Esc)' : '最大化' + label;
+        button.setAttribute('aria-label', button.title);
+    }
+    requestAnimationFrame(() => { fitPaper(); fitHighlight(); });
+}
 function toggleLayout(mode) { setLayout(workspace.dataset.mode === mode ? 'split' : mode); }
 function fitPaper() {
     const paper = $('paper');
@@ -501,7 +574,7 @@ async function exportResume(kind) {
         return;
     exporting = true;
     clearPrintFallback();
-    $('pdf').disabled = true;
+    $('export-download').disabled = true;
     const data = payload(), sourceId = current;
     status('正在导出…');
     try {
@@ -524,13 +597,14 @@ async function exportResume(kind) {
     }
     finally {
         exporting = false;
-        $('pdf').disabled = false;
+        $('export-download').disabled = false;
     }
 }
 // Event bindings
 function closeExportMenu() { $('export-options').hidden = true; $('export-menu').setAttribute('aria-expanded', 'false'); }
 $('title').oninput = changed;
 editor.oninput = changed;
+for (const event of ['select', 'keyup', 'mouseup', 'focus']) editor.addEventListener(event, updateFormatState);
 editor.onscroll = syncEditorScroll;
 editor.addEventListener('compositionstart', () => $('editor-surface').classList.add('composing'));
 editor.addEventListener('compositionend', () => { $('editor-surface').classList.remove('composing'); updateEditor(); });
@@ -554,15 +628,26 @@ $('tab-a4').onclick = () => switchPreview('a4');
 $('tab-pdf').onclick = () => switchPreview('pdf');
 $('refresh-pdf').onclick = () => act(() => refreshPdf(true));
 $('focus-editor').onclick = () => toggleLayout('edit');
-$('layout').onclick = () => toggleLayout('edit');
-$('focus-preview').onclick = () => toggleLayout('preview');
 $('focus-paper').onclick = () => toggleLayout('preview');
 $('zoom-out').onclick = () => zoomBy(-.1);
 $('zoom-in').onclick = () => zoomBy(.1);
 $('zoom-fit').onclick = () => { zoom = null; fitPaper(); };
 $('export-menu').onclick = () => { const opening = $('export-options').hidden; $('export-options').hidden = !opening; $('export-menu').setAttribute('aria-expanded', String(opening)); };
-for (const kind of ['pdf', 'html', 'md'])
-    $(kind).onclick = () => { closeExportMenu(); act(() => exportResume(kind)); };
+let exportKind = 'pdf';
+const exportLabels = { pdf: 'PDF', html: 'HTML', md: 'Markdown' };
+function selectExport(kind) {
+    if (!(kind in exportLabels)) return;
+    exportKind = kind;
+    $('export-download').textContent = '导出 ' + exportLabels[kind];
+    for (const option of $('export-options').querySelectorAll('[data-export]'))
+        option.setAttribute('aria-pressed', String(option.dataset.export === kind));
+    closeExportMenu();
+}
+$('export-options').addEventListener('click', e => {
+    const option = e.target.closest('[data-export]');
+    if (option) selectExport(option.dataset.export);
+});
+$('export-download').onclick = () => { closeExportMenu(); act(() => exportResume(exportKind)); };
 const divider = $('splitter');
 divider.addEventListener('pointerdown', e => { if (e.button !== 0)
     return; divider.setPointerCapture(e.pointerId); workspace.classList.add('dragging'); });
@@ -581,8 +666,10 @@ document.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.ke
     e.preventDefault();
     act(save);
 } if (e.key === 'Escape') {
+    const menuOpen = Boolean(rowMenu) || !$('export-options').hidden;
     closeRowMenu(true);
     closeExportMenu();
+    if (!menuOpen && workspace.dataset.mode !== 'split') setLayout('split');
 } });
 window.addEventListener('beforeunload', e => { if (dirty) {
     e.preventDefault();

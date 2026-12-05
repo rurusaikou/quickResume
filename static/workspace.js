@@ -2,18 +2,17 @@
 const $ = id => document.getElementById(id);
 const editor = $('body');
 const workspace = $('workspace');
-const A4_WIDTH = 210 * 96 / 25.4;
-const A4_HEIGHT = 297 * 96 / 25.4;
+const webRuntime = typeof QuickResumeWeb === 'undefined' ? null : QuickResumeWeb;
+const { page, defaultBodySize, themeNames, normalizeTheme, normalizeBodySize, validFontName, validColor, numericValue } = QRSettings;
+const A4_WIDTH = page.width * page.pixelsPerMm;
+const A4_HEIGHT = page.height * page.pixelsPerMm;
 let current = null, rows = [], dirty = false, revision = 0;
 let saveTimer, renderTimer, saveQueue = Promise.resolve(), renderVersion = 0;
 let navigating = false, exporting = false, editorMode = 'md';
 let zoom = null, sheetHeight = A4_HEIGHT, split = 46, frameObserver;
 let pdfUrl = '', pdfKey = '', pdfTask = null, pdfTaskKey = '', pdfVersion = 0;
 let fallbackUrl = '', rowMenu = null, rowMenuTrigger = null;
-let photoData = '', typography = {}, bodySize = 10.5, typographyPreviousLayout = null;
-const themeAliases = { classic: 'minimal', modern: 'business', 'modern-dual': 'minimal' };
-const themeNames = { minimal: '极简专业', business: '商务蓝' };
-function normalizeTheme(value) { const theme = themeAliases[value] || value; return Object.hasOwn(themeNames, theme) ? theme : 'minimal'; }
+let photoData = '', typography = {}, bodySize = defaultBodySize, typographyPreviousLayout = null;
 const documentContent = () => ({ title: $('title').value, body: editor.value });
 const payload = () => ({ ...documentContent(), ...appearanceSettings() });
 const pdfFingerprint = d => JSON.stringify([d.body, d.theme, d.size, d.photo, d.typography]);
@@ -31,6 +30,7 @@ function writeSetting(key, value) { try {
 catch { return false; } }
 function svg(name) { const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); const use = document.createElementNS(el.namespaceURI, 'use'); use.setAttribute('href', '#i-' + name); el.append(use); return el; }
 async function api(url, method = 'GET', data) {
+    if (webRuntime) return webRuntime.api(url, method, data);
     const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, ...(data === undefined ? {} : { body: JSON.stringify(data) }) });
     if (!r.ok)
         throw Error(await r.text());
@@ -250,24 +250,16 @@ function appearanceChanged() {
     updateTemplateUI(); updateTypographyDefaults(); updateMeta(); markPdfStale(); schedulePreview();
 }
 // Typography overrides are optional. Empty fields inherit the current template.
-function normalizeBodySize(value) {
-    const n = Number(value);
-    return Number.isFinite(n) && n >= 8 && n <= 16 ? n : 10.5;
-}
-function validFontName(name) {
-    return typeof name === 'string' && name.length <= 100 && /^[\p{L}\p{N}_ .&()+-]+$/u.test(name);
-}
 function typographyValue(field, value) {
     if (value === '' || value == null) return undefined;
     if (field.type === 'number') {
-        const n = Number(value);
-        return Number.isFinite(n) && n >= Number(field.min) && n <= Number(field.max) ? n : undefined;
+        return numericValue(field.dataset.typography, value) ?? undefined;
     }
     if (typeof value !== 'string') return undefined;
     const text = value.trim();
     if (field.dataset.typography.startsWith('font_'))
         return validFontName(text) ? text : undefined;
-    return /^#[0-9a-f]{6}$/i.test(text) ? text : undefined;
+    return validColor(text) ? text : undefined;
 }
 function sanitizeTypography(raw) {
     const result = {};
@@ -277,18 +269,8 @@ function sanitizeTypography(raw) {
     }
     return result;
 }
-function typographyDefaults() {
-    const business = $('theme').value === 'business', size = bodySize;
-    const round = n => Number(n.toFixed(2));
-    return { name_size: round(size * (business ? 1.6 : 1.95)), h2_size: round(size * 1.22),
-        h3_size: round(size * 1.03), h4_size: size, line_height: business ? 1.43 : 1.45,
-        paragraph_gap: round(size * .4), section_gap: round(size * .85), list_gap: round(size * .2),
-        margin_top: business ? 11 : 14, margin_bottom: business ? 11 : 14,
-        margin_left: business ? 14 : 16, margin_right: business ? 14 : 16,
-        theme_color: business ? '#17457f' : '#161616', text_color: '#222222', rule_color: business ? '#798a9e' : '#333333' };
-}
 function updateTypographyDefaults() {
-    const defaults = typographyDefaults();
+    const defaults = QRSettings.typographyDefaults($('theme').value, bodySize);
     for (const field of $('typography-fields').querySelectorAll('[data-typography]')) {
         const key = field.dataset.typography;
         if (key in defaults) field.placeholder = String(defaults[key]);
@@ -672,11 +654,15 @@ $('preview').addEventListener('load', () => {
 });
 function zoomBy(delta) { const currentZoom = zoom === null ? Number($('zoom-fit').textContent.replace('%', '')) / 100 : zoom; zoom = Math.max(.25, Math.min(1.5, Math.round((currentZoom + delta) * 100) / 100)); fitPaper(); }
 // On-demand PDF preview and export
-function clearPdf() { pdfVersion++; if (pdfUrl)
+function clearPdf() { if (webRuntime) return; pdfVersion++; if (pdfUrl)
     URL.revokeObjectURL(pdfUrl); pdfUrl = ''; pdfKey = ''; pdfTask = null; pdfTaskKey = ''; $('pdf-frame').removeAttribute('src'); $('open-pdf').hidden = true; $('pdf-status').textContent = '点击刷新生成实际 PDF'; $('refresh-pdf').disabled = false; }
-function markPdfStale() { if (pdfKey && pdfKey !== pdfFingerprint(payload()))
+function markPdfStale() { if (!webRuntime && pdfKey && pdfKey !== pdfFingerprint(payload()))
     $('pdf-status').textContent = '内容或样式已更新，请刷新 PDF'; }
 function switchPreview(mode) {
+    if (webRuntime) {
+        requestAnimationFrame(fitPaper);
+        return;
+    }
     $('paper').hidden = mode !== 'a4';
     $('pdf-pane').hidden = mode !== 'pdf';
     $('zoom-controls').hidden = mode === 'pdf';
@@ -691,6 +677,7 @@ function switchPreview(mode) {
         act(() => refreshPdf(false));
 }
 async function fetchExport(kind, data) {
+    if (webRuntime) return webRuntime.exportBlob(kind, data);
     const response = await fetch('/api/export/' + kind, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
     if (!response.ok) {
         let error;
@@ -751,6 +738,7 @@ async function refreshPdf(force = false) {
     return task;
 }
 function clearPrintFallback() {
+    if (webRuntime) return;
     if (fallbackUrl)
         URL.revokeObjectURL(fallbackUrl);
     fallbackUrl = '';
@@ -775,6 +763,11 @@ async function exportResume(kind) {
     const data = payload(), sourceId = current;
     status('正在导出…');
     try {
+        if (webRuntime && kind === 'pdf') {
+            await webRuntime.print(data);
+            status(dirty ? '尚未保存 · 已打开打印窗口' : '已打开打印窗口');
+            return;
+        }
         const blob = await fetchExport(kind, data);
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
@@ -970,7 +963,7 @@ $('local-fonts').onclick = async () => {
 $('typography-toggle').onclick = () => $('typography-panel').hidden ? openTypography() : closeTypography();
 $('typography-close').onclick = $('typography-done').onclick = () => closeTypography();
 $('typography-reset').onclick = () => {
-    typography = {}; bodySize = 10.5; syncTypographyInputs(); appearanceChanged();
+    typography = {}; bodySize = defaultBodySize; syncTypographyInputs(); appearanceChanged();
 };
 $('typography-fields').addEventListener('input', e => {
     const field = e.target;
@@ -997,8 +990,14 @@ $('tab-md').onclick = () => setEditorMode('md');
 $('tab-html').onclick = () => setEditorMode('html');
 $('wrap').onchange = () => setWrap($('wrap').checked);
 $('tab-a4').onclick = () => switchPreview('a4');
-$('tab-pdf').onclick = () => switchPreview('pdf');
-$('refresh-pdf').onclick = () => act(() => refreshPdf(true));
+if (webRuntime) {
+    // Native printing has no PDF Blob preview or server fallback.
+    for (const id of ['tab-pdf', 'pdf-pane', 'print-fallback']) $(id).remove();
+    $('preview-footer').textContent = '实时 HTML · A4 宽度 · 实际分页请使用导出 PDF';
+} else {
+    $('tab-pdf').onclick = () => switchPreview('pdf');
+    $('refresh-pdf').onclick = () => act(() => refreshPdf(true));
+}
 $('focus-editor').onclick = () => toggleLayout('edit');
 $('focus-paper').onclick = () => toggleLayout('preview');
 $('zoom-out').onclick = () => zoomBy(-.1);

@@ -94,6 +94,7 @@ class WorkspaceTest(unittest.TestCase):
                 page.set_content(html)
                 page.evaluate(MOCK, {'rows': rows, 'pdf': pdf,
                     'css': (ROOT / 'static/resume.css').read_text(encoding='utf-8')})
+                page.add_script_tag(content=(ROOT / 'static/resume-settings.js').read_text(encoding='utf-8'))
                 page.add_script_tag(content=(ROOT / 'static/workspace.js').read_text(encoding='utf-8'))
                 page.wait_for_function("document.querySelector('#preview').contentDocument?.querySelector('h1')?.textContent === '示例姓名'")
                 page.wait_for_function("!document.querySelector('#title').readOnly")

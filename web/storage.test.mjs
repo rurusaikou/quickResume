@@ -3,7 +3,7 @@ import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {test} from 'node:test';
-const source=readFileSync(new URL('./runtime.js',import.meta.url),'utf8');
+const source=['../static/resume-settings.js','./storage.js','./renderer.js','./runtime.js'].map(name=>readFileSync(new URL(name,import.meta.url),'utf8')).join('\n');
 function runtime(map=new Map()) {
   const ctx=vm.createContext({localStorage:{getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v)},navigator:{},crypto:{randomUUID},location:{origin:'http://127.0.0.1:8080',pathname:'/'},Blob});
   vm.runInContext(source+'\nglobalThis.q=QuickResumeWeb;',ctx);
@@ -56,4 +56,21 @@ test('custom margins and print cleanup follow the typography overrides',()=>{
   assert.ok(html.indexOf('body li{margin-block:8pt}')<html.indexOf('@media print{'));
   assert.match(html,/@media print\{[\s\S]*min-height:0[\s\S]*overflow:visible[\s\S]*margin-bottom:0/);
   assert.doesNotMatch(html,/@page business/);
+});
+
+test('editor and renderer share page defaults and value validation',()=>{
+  const ctx=vm.createContext({});
+  vm.runInContext(readFileSync(new URL('../static/resume-settings.js',import.meta.url),'utf8')+'\nglobalThis.settings=QRSettings;',ctx);
+  const q=ctx.settings;
+  assert.equal(q.normalizeTheme('modern'),'business');
+  assert.equal(q.normalizeTheme('constructor'),'minimal');
+  assert.equal(q.normalizeBodySize(11.5),11.5);
+  assert.equal(q.normalizeBodySize(true),10.5);
+  assert.equal(q.numericValue('paragraph_gap',' '),null);
+  assert.equal(q.numericValue('margin_top',36),null);
+  assert.equal(q.validFontName('PingFang SC'),true);
+  assert.equal(q.validFontName('bad;name'),false);
+  assert.equal(q.validColor('#aabbcc'),true);
+  assert.equal(q.resolvePageSettings('business').margin,'11mm 14mm 11mm 14mm');
+  assert.equal(q.typographyDefaults('business',10.5).margin_left,14);
 });

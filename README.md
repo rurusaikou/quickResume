@@ -26,25 +26,28 @@ QuickResume 是一款轻量化、本地优先的简历编辑与管理工具，�
 
 QuickResume 的目标不是提供尽可能多的模板，而是降低从内容修改到可投递简历的成本。
 
-## 安装与启动
-需要 Python 3.10+。PDF 导出优先复用已安装的 Chrome、Edge 或 Chromium，无需下载新的浏览器或字体。
+## 核心功能与数据隐私
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python app.py
+- Markdown 编辑、自动保存、多简历管理、复制与导入。
+- 极简专业与商务蓝模板、证件照、字体和精细排版设置。
+- A4 连续实时预览，导出 Markdown、HTML 或通过浏览器原生打印保存 PDF。实际分页以打印窗口为准，页眉页脚、缩放和背景图形由用户选择。
+- Web 版无需后端或数据库；简历及外观设置保存在当前站点的 localStorage。清除站点数据可能丢失简历，请定期导出备份。不同域名、浏览器和设备之间不自动同步。
+- 本机字体读取需要浏览器支持和授权，也可手动输入字体名称。未安装字体自动回退。
+
+## 本地开发（Node.js 22+）
+
+```sh
+npm ci
+npm run build
+npm run test:web
+python3 -m http.server 8080 --bind 127.0.0.1 --directory dist
 ```
-打开 http://127.0.0.1:5050 。若本地没有兼容的浏览器，PDF 导出提供原生打印入口。也可通过 `PDF_BROWSER_PATH` 指定本地 Chromium 可执行文件路径。不要额外运行 `playwright install chromium`。
 
-## 使用
-- 新建、复制、删除简历；按岗位创建不同版本。
-- 编辑 Markdown，实时预览，停止输入约 0.5 秒自动保存。
-- 导入 Markdown，导出 Markdown、独立 HTML 或 A4 PDF。PDF 预览仅在主动切换或刷新时生成。
-- 点击预览工具栏的模板按钮，通过缩略图选择极简专业（默认）或商务蓝。模板和字号按简历保存在当前浏览器的 localStorage；旧版经典、现代样式分别兼容为极简专业、商务蓝；已移除的现代双栏自动回退为极简专业。
-- 模板面板支持可选证件照（JPG/PNG/WebP），在本机浏览器内缩放为最长边 480px 的 JPEG，随当前简历的模板设置保存在 localStorage。照片会嵌入 HTML/PDF，不上传外部服务器，也不写入 Markdown 文件或 SQLite。
-- 简历正文保存在项目目录 resumes.db；备份时停止服务并复制该文件。不要将数据库或含个人信息的导出文件提交到公开仓库。照片和样式设置不会随数据库备份迁移；清理浏览器站点数据时也会丢失。使用同一浏览器及同一地址可继续读取原有设置。
-- A4 实时预览是连续 HTML；实际分页以 PDF 预览为准。PDF 使用可选择的文字而非截图，ATS 兼容性仍需实际验证。系统需安装相应中文/日文字体。
+打开 http://127.0.0.1:8080 。Python 仅提供静态文件服务，也可使用其他静态服务器。构建后的应用无需外部 CDN。
+
+## Cloudflare Pages 部署
+
+构建命令 `npm run build`，输出目录 `dist`，框架预设 None，Node.js 22。验收通过后可绑定 `resume.rolemi.top`。无需 Workers 或 D1。不要提交或部署本地简历数据。
 
 ## 模板与 Markdown 结构
 
@@ -83,25 +86,47 @@ Python、SQL、Java
 日期也可单独写在三级/四级标题后的段落中；没有可识别日期的普通标题和段落按原文呈现。模板不会凭空补充职位、日期或经历。
 
 
-## 结构
-- `app.py`：HTTP API、SQLite 简历读写、Markdown 解析与清理、统一文档渲染入口和 PDF 导出协调。
-- `browser_runtime.py`：生产 PDF 与浏览器测试共用的本地浏览器发现和启动逻辑。
-- resume_layout.py：简历文档结构和模板布局。
-- templates/index.html、static/workspace.*：编辑器、预览、管理界面和模板面板。
-- static/resume.css：两种模板的简历与打印样式。
+## 技术结构
 
-设计约定：Markdown 正文与外观设置分别管理；普通创建与 RoleMI 导入共用数据库插入方法，但导入保持独立的原子防重名事务；A4 预览和 HTML/PDF 导出共用渲染入口，Markdown 下载直接返回原文。前端保持单入口，避免为小型本地应用引入额外构建工具。
+- `static/resume-settings.js`：共享模板默认值、页面尺寸、排版参数及校验。
+- `static/workspace.js`、`workspace.css`、`templates/index.html`：公共工作台。
+- `static/resume.css`：简历模板与打印样式。
+- `web/storage.js`：浏览器存储、CRUD、RoleMI 导入。
+- `web/renderer.js`：Markdown 解析、安全过滤、文档布局及打印样式。
+- `web/runtime.js`：统一运行入口、导出与打印。
+- `web/build.mjs`：静态资源构建，不重写业务脚本。
 
-## 测试
-安装依赖后运行 `python -m unittest discover -s tests -v`。浏览器测试使用本机已安装的浏览器，不下载 Chromium。无本地浏览器时相关测试跳过。
+## RoleMI 联动
 
-仅供本机使用；不含身份认证、多用户同步、自动版本历史。
+Web 版已提供四字段导入方法，扩展与网页的消息桥尚未实现。控制台可测试：
 
-### 精细排版设置
+```js
+const p = {jobTitle:'AI产品经理',resumeTitle:'基础简历',timestamp:'2026-12-05T16:50:32+09:00',markdown:'# 示例\n\n## 工作经历\n- 项目'};
+const a = await QuickResumeWeb.importResume(p);
+const b = await QuickResumeWeb.importResume(p);
+console.log(a.title,b.title); // ..._1205, ..._1205_2（空库时）
+location.href = b.url;
+```
 
-在 A4 预览工具栏点击「排版设置」。姓名、各级标题、正文大小、行距、段落/模块/列表间距、四边页边距及主题/正文/分隔线颜色均可调整；留空继承模板样式，恢复默认只清除排版覆盖，不改变证件照、模板和 Markdown。中文/日文、英文字体可以手动输入系统字体家族名称，建议列表不代表已安装；支持 Local Font Access 的浏览器可主动点击「读取本机字体」并授权枚举，其他浏览器可手动输入；英文优先、其余字符使用备用字体。未安装的字体自动回退，不下载字体文件。排版配置和证件照一样保存在当前浏览器的 localStorage，复制简历时继承。HTML 预览、HTML/PDF 导出共用参数；编辑排版不会自动生成 PDF，PDF 预览需主动刷新。
+## 测试与限制
 
-### RoleMI 单向导入接口
+运行 `npm run test:web`，并在浏览器验证刷新恢复、两种模板、字体、照片、打印分页及导出。原生打印不能直接生成 PDF Blob；A4 预览不是实际分页。整库备份恢复尚未实现。Web Locks 不可用时避免多标签页同时编辑。当前 Web 版仍需本地验收。
+
+## 旧版 Flask（兼容保留）
+
+旧版使用 SQLite 与本机 Chromium，原有数据不会自动迁移到 Web 版。旧版仅限本机使用，备份时停止服务并复制 `resumes.db`；外观设置另存于浏览器。
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python app.py
+python -m unittest discover -s tests -v
+```
+
+打开 http://127.0.0.1:5050 。旧版支持实际 PDF 预览，优先复用已安装的浏览器，可用 `PDF_BROWSER_PATH` 指定路径，无需下载 Chromium。
+
+### 旧版 RoleMI HTTP 接口
 
 启动 QuickResume 后，RoleMI 可通过 `POST http://127.0.0.1:5050/api/import/rolemi` 发送 JSON（`Content-Type: application/json`）：
 

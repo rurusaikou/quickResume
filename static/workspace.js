@@ -412,15 +412,52 @@ function highlightLine(line, number) {
         div.append(document.createTextNode('\u200b'));
     return div;
 }
-function syncEditorScroll() { const h = $('highlight'); h.scrollTop = editor.scrollTop; h.scrollLeft = editor.scrollLeft; }
-function fitHighlight() { if (editor.clientWidth)
-    $('highlight').style.width = editor.clientWidth + 'px'; if (editor.clientHeight)
-    $('highlight').style.height = editor.clientHeight + 'px'; syncEditorScroll(); }
+let activeLineNumber = null;
+function updateActiveLine() {
+    const number = editor.value.slice(0, editor.selectionStart).split('\n').length;
+    const next = $('line-numbers').children[number - 1];
+    if (next === activeLineNumber) return;
+    activeLineNumber?.classList.remove('current');
+    next?.classList.add('current');
+    activeLineNumber = next;
+}
+function syncEditorScroll() {
+    const h = $('highlight');
+    h.scrollTop = editor.scrollTop;
+    h.scrollLeft = editor.scrollLeft;
+    $('line-numbers').style.transform = `translateY(${-editor.scrollTop}px)`;
+}
+function fitHighlight() {
+    if (!editor.clientWidth || !editor.clientHeight) return;
+    const h = $('highlight');
+    h.style.width = editor.clientWidth + 'px';
+    h.style.height = editor.clientHeight + 'px';
+    const numbers = $('line-numbers').children;
+    // Logical line heights come from the same wrapping layer as Markdown text.
+    // The gutter scrolls vertically only; horizontal scrolling never moves numbers.
+    const top = h.getBoundingClientRect().top;
+    const scroll = h.scrollTop;
+    const positions = Array.from(h.children, line => line.getBoundingClientRect().top - top + scroll);
+    const lineHeight = getComputedStyle(h).lineHeight;
+    $('line-numbers').style.lineHeight = lineHeight;
+    positions.forEach((y, i) => { if (numbers[i]) numbers[i].style.top = `${y}px`; });
+    syncEditorScroll();
+}
 function updateEditor() {
     const lines = editor.value.split('\n');
     const fragment = document.createDocumentFragment();
-    lines.forEach((line, i) => fragment.append(highlightLine(line, i + 1)));
+    const numbers = document.createDocumentFragment();
+    lines.forEach((line, i) => {
+        fragment.append(highlightLine(line, i + 1));
+        const number = document.createElement('div');
+        number.className = 'line-number';
+        number.textContent = i + 1;
+        numbers.append(number);
+    });
+    $('editor-surface').style.setProperty('--gutter-width', `${44 + Math.max(0, String(lines.length).length - 3) * 8}px`);
     $('highlight').replaceChildren(fragment);
+    $('line-numbers').replaceChildren(numbers);
+    updateActiveLine();
     $('stats').textContent = `字数：${Array.from(editor.value.replace(/\s/g, '')).length.toLocaleString()}　行数：${lines.length}`;
     updateMeta();
     updateFormatState();
@@ -760,7 +797,7 @@ async function exportResume(kind) {
 function closeExportMenu() { $('export-options').hidden = true; $('export-menu').setAttribute('aria-expanded', 'false'); }
 $('title').oninput = changed;
 editor.oninput = changed;
-for (const event of ['select', 'keyup', 'mouseup', 'focus']) editor.addEventListener(event, updateFormatState);
+for (const event of ['select', 'keyup', 'mouseup', 'focus']) editor.addEventListener(event, () => { updateFormatState(); updateActiveLine(); });
 editor.onscroll = syncEditorScroll;
 editor.addEventListener('compositionstart', () => $('editor-surface').classList.add('composing'));
 editor.addEventListener('compositionend', () => { $('editor-surface').classList.remove('composing'); updateEditor(); });

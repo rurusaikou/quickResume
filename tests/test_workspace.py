@@ -136,6 +136,32 @@ class WorkspaceTest(unittest.TestCase):
                 self.assertEqual(page.locator('.resume-select').count(), 1)
                 self.assertEqual(page.evaluate("localStorage.getItem('quickresume.sidebar-collapsed')"), 'false')
                 page.locator('#search').fill('')
+                # The fixed gutter tracks logical lines, including soft wraps and scrolling.
+                editor = page.locator('#body')
+                original_body = editor.input_value()
+                sample = '# 第一行\n' + 'long text 中文 ' * 150 + '\n' + '\n'.join('line ' + str(i) for i in range(100))
+                editor.fill(sample)
+                page.wait_for_function("document.querySelectorAll('.line-number').length === 102")
+                page.evaluate("fitHighlight()")
+                self.assertTrue(page.evaluate("""() => {
+                    const lines = document.querySelectorAll('#highlight .line');
+                    const numbers = document.querySelectorAll('.line-number');
+                    return lines[1].getBoundingClientRect().height > 50 &&
+                        [...numbers].every((n, i) => Math.abs(n.getBoundingClientRect().top - lines[i].getBoundingClientRect().top) < 1);
+                }"""))
+                page.evaluate("editor.setSelectionRange(editor.value.indexOf('long'), editor.value.indexOf('long')); updateActiveLine()")
+                self.assertEqual(page.locator('.line-number.current').inner_text(), '2')
+                page.evaluate("editor.scrollTop = 500; syncEditorScroll()")
+                self.assertTrue(page.evaluate("""() => Math.abs(document.querySelectorAll('.line-number')[30].getBoundingClientRect().top - document.querySelectorAll('#highlight .line')[30].getBoundingClientRect().top) < 1"""))
+                page.locator('#wrap').uncheck()
+                page.evaluate("fitHighlight(); editor.scrollTop = 0; editor.scrollLeft = 400; syncEditorScroll()")
+                self.assertTrue(page.evaluate("""() => {
+                    const n = document.querySelector('.line-number'), g = document.querySelector('#line-gutter');
+                    return editor.scrollLeft > 0 && n.getBoundingClientRect().right <= g.getBoundingClientRect().right - 10;
+                }"""))
+                page.locator('#wrap').check()
+                editor.fill(original_body)
+                page.evaluate("editor.scrollTop = 0; editor.scrollLeft = 0; fitHighlight()")
                 # Theme picker changes only layout, not the original Markdown.
                 self.assertEqual(page.locator('#theme').input_value(), 'minimal')
                 original = page.locator('#body').input_value()

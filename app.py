@@ -1,8 +1,11 @@
 from flask import Flask, render_template, request, jsonify, send_file
 import markdown, bleach, sqlite3, io, re
 from pathlib import Path
-from weasyprint import HTML
 from datetime import datetime, timezone
+import shutil
+import os
+from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError
 
 app = Flask(__name__)
 app.config['MAX_CONTENT_LENGTH'] = 2 * 1024 * 1024
@@ -23,6 +26,96 @@ def document(body, theme='classic', size=10.5):
     theme = theme if theme in ('classic','modern') else 'classic'
     size = max(9, min(13, float(size)))
     return f'<!doctype html><html lang="zh"><head><meta charset="utf-8"><title>Resume</title><style>{CSS.read_text()} :root{{--font-size:{size}pt;}}</style></head><body class="{theme}"><main class="resume">{render_md(body)}</main></body></html>'
+
+class BrowserUnavailableError(RuntimeError):
+    pass
+
+def generate_pdf(html):
+    """
+    优先复用本地已安装的浏览器。
+    不额外下载 Chromium。
+    """
+
+    with sync_playwright() as p:
+
+        browser = None
+
+        # 优先使用本地 Chrome、Edge
+        for channel in ['chrome', 'msedge']:
+            try:
+                browser = p.chromium.launch(
+                    channel=channel,
+                    headless=True
+                )
+                app.logger.info(
+                    f'PDF renderer: {channel}'
+                )
+                break
+
+            except PlaywrightError:
+                continue
+
+        # 尝试本地 Chromium 或自定义路径
+        if browser is None:
+            candidates = [
+                os.getenv('PDF_BROWSER_PATH'),
+                '/Applications/Chromium.app/Contents/MacOS/Chromium',
+                shutil.which('chromium'),
+                shutil.which('chromium-browser'),
+                shutil.which('google-chrome'),
+                shutil.which('microsoft-edge'),
+            ]
+
+            for path in candidates:
+                if not path or not Path(path).is_file():
+                    continue
+
+                try:
+                    browser = p.chromium.launch(
+                        executable_path=path,
+                        headless=True
+                    )
+                    app.logger.info(
+                        f'PDF renderer: {path}'
+                    )
+                    break
+
+                except PlaywrightError:
+                    continue
+
+        if browser is None:
+            raise BrowserUnavailableError(
+                '未找到可用的本地 Chrome、Edge 或 Chromium'
+            )
+
+        try:
+            page = browser.new_page()
+
+            # 简历生成不需要访问外部网络
+            page.context.set_offline(True)
+
+            page.set_content(
+                html,
+                wait_until='load',
+                timeout=15000
+            )
+
+            # 使用打印样式
+            page.emulate_media(media='print')
+
+            # 等待字体加载完成
+            page.evaluate('document.fonts.ready')
+
+            # 使用现有 CSS 中的 A4 和页边距配置
+            return page.pdf(
+                format='A4',
+                print_background=True,
+                prefer_css_page_size=True,
+                display_header_footer=False
+            )
+
+        finally:
+            browser.close()
 
 @app.get('/')
 def index(): return render_template('index.html')
@@ -61,13 +154,69 @@ def preview():
 
 @app.post('/api/export/<kind>')
 def export(kind):
-    d=request.get_json(); html=document(d['body'],d.get('theme'),d.get('size',10.5)); name=re.sub(r'[/\\\x00-\x1f]','_',str(d.get('title','resume')))[:100] or 'resume'
-    # Embed complete font files instead of subsets. This keeps CJK glyph maps
-    # intact in PDF viewers that do not handle subsetted TTC fonts correctly.
-    if kind=='pdf': data=HTML(string=html, base_url=app.root_path).write_pdf(full_fonts=True); mime='application/pdf'
-    elif kind=='html': data=html.encode(); mime='text/html'
-    elif kind=='md': data=d['body'].encode(); mime='text/markdown'
-    else: return 'Not found',404
-    return send_file(io.BytesIO(data),mimetype=mime,as_attachment=True,download_name=f'{name}.{kind}')
+    d = request.get_json()
 
-if __name__=='__main__': app.run(host='127.0.0.1',port=5050)
+    html = document(
+        d['body'],
+        d.get('theme'),
+        d.get('size', 10.5)
+    )
+
+    name = re.sub(
+        r'[/\\\x00-\x1f]',
+        '_',
+        str(d.get('title', 'resume'))
+    )[:100] or 'resume'
+
+    if kind == 'pdf':
+        try:
+            data = generate_pdf(html)
+            mime = 'application/pdf'
+
+        except BrowserUnavailableError as e:
+            return jsonify(
+                code='BROWSER_UNAVAILABLE',
+                message=str(e)
+            ), 503
+
+        except Exception:
+            app.logger.exception('PDF export failed')
+
+            return jsonify(
+                code='PDF_EXPORT_FAILED',
+                message='PDF 生成失败，请查看服务日志'
+            ), 500
+
+    elif kind == 'html':
+        data = html.encode('utf-8')
+        mime = 'text/html'
+
+    elif kind == 'md':
+        data = d['body'].encode('utf-8')
+        mime = 'text/markdown'
+
+    else:
+        return 'Not found', 404
+
+    return send_file(
+        io.BytesIO(data),
+        mimetype=mime,
+        as_attachment=True,
+        download_name=f'{name}.{kind}'
+    )
+    
+if __name__ == '__main__':
+    app.config['TEMPLATES_AUTO_RELOAD'] = True
+    app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
+
+    app.run(
+        host='127.0.0.1',
+        port=5050,
+        debug=True,
+        use_reloader=True,
+        use_debugger=False,
+        extra_files=[
+            str(CSS),
+            str(Path(__file__).with_name('templates') / 'index.html')
+        ]
+    )

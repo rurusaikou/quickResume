@@ -137,6 +137,45 @@ def create():
     with db() as c: id=c.execute('INSERT INTO resumes(title,body,updated) VALUES(?,?,?)',(title,body,datetime.now(timezone.utc).isoformat())).lastrowid
     return jsonify(id=id,title=title,body=body),201
 
+@app.post('/api/import/rolemi')
+def import_rolemi():
+    # This local bridge accepts JSON from the same origin, browser extensions,
+    # and local HTTP clients. It does not enable cross-origin access for websites.
+    origin = request.headers.get('Origin')
+    if request.host != '127.0.0.1:5050' and request.host != 'localhost:5050':
+        return jsonify(success=False, message='仅支持本机服务地址'), 403
+    if origin and origin not in ('http://127.0.0.1:5050', 'http://localhost:5050') and not re.fullmatch(r'chrome-extension://[a-p]{32}', origin):
+        return jsonify(success=False, message='不允许的请求来源'), 403
+    if request.mimetype != 'application/json':
+        return jsonify(success=False, message='请求必须为 application/json'), 415
+    data = request.get_json(silent=True)
+    fields = ('jobTitle', 'resumeTitle', 'timestamp', 'markdown')
+    if not isinstance(data, dict) or any(not isinstance(data.get(key), str) or not data[key].strip() for key in fields):
+        return jsonify(success=False, message='四个字段均为必填的非空字符串'), 400
+    job_title, resume_title = (data[key].strip() for key in fields[:2])
+    if any(len(name) > 200 or any(ord(ch) < 32 or ord(ch) == 127 for ch in name) for name in (job_title, resume_title)):
+        return jsonify(success=False, message='岗位名和简历名须为不超过 200 字的单行文本'), 400
+    try:
+        timestamp = data['timestamp']
+        if not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})', timestamp):
+            raise ValueError('invalid timestamp')
+        stamp = datetime.fromisoformat(timestamp.replace('Z', '+00:00'))
+    except ValueError:
+        return jsonify(success=False, message='timestamp 必须为带时区的 ISO 8601 时间'), 400
+    base = f'{job_title}_{resume_title}_{stamp:%m%d}'
+    title = base
+    # Serialize imports (and other SQLite writes) while allocating the name.
+    with db() as c:
+        c.execute('BEGIN IMMEDIATE')
+        suffix = 2
+        while c.execute('SELECT 1 FROM resumes WHERE title=? LIMIT 1', (title,)).fetchone():
+            title = f'{base}_{suffix}'
+            suffix += 1
+        resume_id = c.execute('INSERT INTO resumes(title,body,updated) VALUES(?,?,?)',
+                              (title, data['markdown'], datetime.now(timezone.utc).isoformat())).lastrowid
+    return jsonify(success=True, resumeId=resume_id, title=title,
+                   url=f'http://127.0.0.1:5050/?resume={resume_id}'), 201
+
 @app.put('/api/resumes/<int:id>')
 def save(id):
     d=request.get_json()

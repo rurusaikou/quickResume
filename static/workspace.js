@@ -1022,7 +1022,17 @@ setSidebarCollapsed(readSetting('sidebar-collapsed', false) === true);
 applySplit(readSetting('split', 46));
 setWrap(readSetting('wrap', true));
 updateEditor();
-act(async () => { const initial = await list(); if (initial.length)
-    await openResume(initial[0].id);
-else
-    await createResume({}); });
+act(async () => {
+    const initial = await list();
+    const requested = new URLSearchParams(window.location.search).get('resume');
+    const target = initial.find(row => String(row.id) === requested);
+    if (target) await openResume(target.id);
+    else if (initial.length) await openResume(initial[0].id);
+    else await createResume({});
+    // Consume the deep link so normal reloads do not reopen an old import.
+    if (requested !== null) {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('resume');
+        history.replaceState(history.state, '', url);
+    }
+});

@@ -15,6 +15,34 @@ class ResumeTest(unittest.TestCase):
         self.assertEqual(self.c.put(f'/api/resumes/{i}',json={'title':'New','body':'# Updated'}).status_code,200)
         self.assertEqual(self.c.get('/api/resumes').json[0]['title'],'New')
         self.c.delete(f'/api/resumes/{i}'); self.assertEqual(self.c.get(f'/api/resumes/{i}').status_code,404)
+    def test_rolemi_import(self):
+        data = dict(jobTitle='AI产品经理', resumeTitle='基础简历',
+                    timestamp='2026-12-05T00:15:32+09:00', markdown='# 姓名\n\n- **经历**  \n')
+        for suffix in ('', '_2', '_3'):
+            response = self.c.post('/api/import/rolemi', json=data, base_url='http://127.0.0.1:5050')
+            self.assertEqual(response.status_code, 201)
+            self.assertTrue(response.json['success'])
+            resume_id = response.json['resumeId']
+            self.assertEqual(response.json['title'], 'AI产品经理_基础简历_1205' + suffix)
+            self.assertEqual(response.json['url'], f'http://127.0.0.1:5050/?resume={resume_id}')
+            self.assertEqual(self.c.get(f'/api/resumes/{resume_id}').json['body'], data['markdown'])
+        self.assertEqual(len(self.c.get('/api/resumes').json), 3)
+
+    def test_rolemi_import_validation(self):
+        data = dict(jobTitle='PM', resumeTitle='Resume', timestamp='2026-12-05T12:00:00Z', markdown='# Name')
+        def post(payload, **kwargs):
+            return self.c.post('/api/import/rolemi', json=payload, base_url='http://127.0.0.1:5050', **kwargs)
+        for key in data:
+            for value in (None, '', 123):
+                self.assertEqual(post({**data, key: value}).status_code, 400)
+        for timestamp in ('1205', '2026-02-30T00:00:00Z', '2026-12-05T12:00:00'):
+            self.assertEqual(post({**data, 'timestamp': timestamp}).status_code, 400)
+        self.assertEqual(post(data, headers={'Origin': 'https://example.com'}).status_code, 403)
+        self.assertEqual(self.c.post('/api/import/rolemi', json=data, base_url='http://evil.example:5050').status_code, 403)
+        self.assertEqual(self.c.post('/api/import/rolemi', data='{}', content_type='text/plain', base_url='http://127.0.0.1:5050').status_code, 415)
+        self.assertEqual(len(self.c.get('/api/resumes').json), 0)
+        self.assertEqual(post(data, headers={'Origin': 'chrome-extension://' + 'a' * 32}).status_code, 201)
+
     def test_render(self):
         html=app.document('# 简历\n\n- **技能**\n\n<script>alert(1)</script>')
         self.assertIn('<h1>简历</h1>',html); self.assertIn('<strong>技能</strong>',html); self.assertNotIn('<script>',html)

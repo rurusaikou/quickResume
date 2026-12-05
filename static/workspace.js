@@ -93,7 +93,7 @@ function showRowMenu(row, trigger) {
 function renderList() {
     closeRowMenu();
     $('count').textContent = rows.length;
-    const query = $('search').value.trim().toLowerCase();
+    const query = workspace.dataset.sidebar === 'collapsed' ? '' : $('search').value.trim().toLowerCase();
     const filtered = rows.filter(r => r.title.toLowerCase().includes(query));
     const fragment = document.createDocumentFragment();
     for (const row of filtered) {
@@ -102,6 +102,7 @@ function renderList() {
         const select = document.createElement('button');
         select.className = 'resume-select';
         select.title = row.title;
+        select.setAttribute('aria-label', row.title);
         if (row.id === current)
             select.setAttribute('aria-current', 'true');
         const icon = document.createElement('span');
@@ -548,6 +549,18 @@ function editFormat(kind) {
     editor.setSelectionRange(selectionStart, selectionEnd);
     updateFormatState();
 }
+// Compact library: keep every resume accessible, without reserving the full sidebar width.
+function setSidebarCollapsed(collapsed) {
+    workspace.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
+    const button = $('sidebar-toggle');
+    button.title = collapsed ? '展开侧边栏' : '收起侧边栏';
+    button.setAttribute('aria-label', button.title);
+    button.setAttribute('aria-expanded', String(!collapsed));
+    writeSetting('sidebar-collapsed', collapsed);
+    renderList();
+    requestAnimationFrame(() => { fitPaper(); fitHighlight(); });
+}
+$('sidebar-toggle').onclick = () => setSidebarCollapsed(workspace.dataset.sidebar !== 'collapsed');
 // Resizable workspace and A4 scaling
 function applySplit(value) {
     split = Math.max(25, Math.min(75, Number(value) || 46));
@@ -1005,6 +1018,7 @@ window.addEventListener('pagehide', e => { if (!e.persisted) {
 window.addEventListener('resize', () => closeRowMenu());
 new ResizeObserver(fitPaper).observe($('paper'));
 new ResizeObserver(fitHighlight).observe($('editor-surface'));
+setSidebarCollapsed(readSetting('sidebar-collapsed', false) === true);
 applySplit(readSetting('split', 46));
 setWrap(readSetting('wrap', true));
 updateEditor();

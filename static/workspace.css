@@ -1073,3 +1073,32 @@ body:has(#template-dialog[open]) #theme-picker .dropdown-chevron {
 .font-popup-foot { flex: none; padding: 6px 8px; border-top: 1px solid var(--line); }
 .font-popup-foot .local-fonts { width: 100%; font-size: 12px; padding: 5px 8px; }
 #local-fonts-status { color: var(--muted); font-size: 11px; margin: 5px 0 0; }
+
+/* Collapsible resume library. The grid already derives every mode from --sidebar. */
+.library-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+#sidebar-toggle { width: 30px; height: 34px; }
+.workspace[data-sidebar=collapsed] { --sidebar: 48px; }
+.workspace[data-sidebar=collapsed] .library { padding: 10px 5px; gap: 10px; }
+.workspace[data-sidebar=collapsed] .library-head { padding: 0; justify-content: center; }
+.workspace[data-sidebar=collapsed] .library-actions { flex-direction: column-reverse; gap: 8px; }
+.workspace[data-sidebar=collapsed] #sidebar-toggle svg { transform: rotate(180deg); }
+.workspace[data-sidebar=collapsed] .library-head h1,
+.workspace[data-sidebar=collapsed] .search,
+.workspace[data-sidebar=collapsed] .resume-info,
+.workspace[data-sidebar=collapsed] .row-menu,
+.workspace[data-sidebar=collapsed] .library-foot small,
+.workspace[data-sidebar=collapsed] #import span,
+.workspace[data-sidebar=collapsed] .empty { display: none; }
+.workspace[data-sidebar=collapsed] .resume-list { gap: 5px; overflow-x: hidden; }
+.workspace[data-sidebar=collapsed] .resume-row { padding: 0; }
+.workspace[data-sidebar=collapsed] .resume-select { justify-content: center; padding: 2px 0; min-height: 36px; }
+.workspace[data-sidebar=collapsed] .resume-icon { display: grid; width: 28px; height: 30px; }
+.workspace[data-sidebar=collapsed] #import { width: 34px; height: 34px; padding: 0; justify-self: center; }
+@media (min-width: 901px) and (prefers-reduced-motion: no-preference) {
+  .workspace:not(.dragging) { transition: grid-template-columns 180ms ease; }
+}
+@media (max-width: 600px) {
+  .library-head { flex-wrap: wrap; gap: 4px; }
+  .library-actions { margin-left: auto; }
+  .workspace[data-sidebar=collapsed] .library-actions { margin-left: 0; }
+}

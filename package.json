@@ -1,0 +1,13 @@
+{
+  "name": "quickresume-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node web/build.mjs",
+    "test:web": "node --test web/storage.test.mjs"
+  },
+  "dependencies": {
+    "marked": "^15.0.12",
+    "dompurify": "^3.2.7"
+  }
+}
